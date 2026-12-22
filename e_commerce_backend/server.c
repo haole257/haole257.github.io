@@ -666,7 +666,7 @@ static void handle_client(sock_t s) {
 /* ------------------------------ main ------------------------------ */
 
 int main(int argc, char **argv) {
-    const char *host = "127.0.0.1";
+    const char *host = "172.31.18.8";
     int port = 8080;
     int i;
     sock_t listen_fd, client_fd;

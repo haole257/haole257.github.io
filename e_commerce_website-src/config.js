@@ -5,5 +5,5 @@
  * 注意：GitHub Pages 本身只能托管静态文件，不能运行 C 服务。
  */
 window.ECOM_CONFIG = {
-  apiBaseUrl: 'http://127.0.0.1:8080'
+  apiBaseUrl: 'http://172.31.18.8:8080'
 };
