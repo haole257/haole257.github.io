@@ -87,13 +87,23 @@
     try { data = await res.json(); } catch (e) { /* 空响应 */ }
     if (!res.ok) {
       if (res.status === 401 && opts.auth) {
-        try { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(SESSION_KEY); } catch (e) { /* noop */ }
-        updateAuthUI();
-        updateCartBadge();
+        clearSession();
+        toast('登录已失效，请重新登录');
       }
       throw new Error(data.error || ('请求失败（' + res.status + '）'));
     }
     return data;
+  }
+
+  /* 清空登录态与界面上的账户数据（购物车 / 地址 / 订单） */
+  function clearSession() {
+    try { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(SESSION_KEY); } catch (e) { /* noop */ }
+    cart = { items: [], total: 0, count: 0 };
+    addresses = [];
+    orders = [];
+    updateAuthUI();
+    updateCartBadge();
+    renderCart();
   }
 
   /* ---------------------- 分类与商品 ---------------------- */
@@ -908,11 +918,8 @@
       if (!btn) return;
       const action = btn.dataset.action;
       if (action === 'logout') {
-        try { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(SESSION_KEY); } catch (e2) { /* noop */ }
-        cart = { items: [], total: 0, count: 0 };
-        addresses = [];
-        orders = [];
-        updateAuthUI(); updateCartBadge(); renderCart();
+        if (getToken()) api('/api/auth/logout', { method: 'POST', auth: true }).catch(() => {});
+        clearSession();
         toast('已退出登录');
       } else if (action === 'coupons') {
         toast('已领取 ' + localRead(COUPON_KEY, []).length + ' 张优惠券');
@@ -968,7 +975,15 @@
     } catch (e) {
       showApiError();
     }
-    if (getToken()) await refreshCart(true);
+    if (getToken()) {
+      try {
+        const me = await api('/api/auth/me', { auth: true });
+        if (me && me.user) { localWrite(SESSION_KEY, me.user); updateAuthUI(); }
+        await refreshCart(true);
+      } catch (e) { /* 401 时 api() 已清空登录态与购物车界面 */ }
+    } else {
+      clearSession();
+    }
   }
 
   init();

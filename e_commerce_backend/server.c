@@ -14,6 +14,7 @@
  *   GET    /api/product?id=p1
  *   POST   /api/auth/register   {"account":"...","password":"..."}
  *   POST   /api/auth/login      {"account":"...","password":"..."}
+ *   POST   /api/auth/logout     Authorization: Bearer <token>
  *   GET    /api/auth/me         Authorization: Bearer <token>
  *   GET    /api/cart            Authorization: Bearer <token>
  *   POST   /api/cart            {"id":"p1","delta":1}   Authorization: Bearer <token>
@@ -26,7 +27,7 @@
  *   GET    /api/orders          Authorization: Bearer <token>
  *   POST   /api/orders/action   {"id":"GS...","action":"ship|receive|cancel"}
  *
- * 数据文件: data/users.txt, data/carts.txt, data/addresses.txt, data/orders.txt
+ * 数据文件: data/users.txt, data/tokens.txt, data/carts.txt, data/addresses.txt, data/orders.txt
  * 前端部署地址: https://haole257.github.io/e_commerce_website-src/
  */
 
@@ -172,6 +173,8 @@ static User *find_user(const char *account) {
     return NULL;
 }
 
+static void save_tokens(void);
+
 static Token *find_token(const char *token) {
     int i;
     if (!token || !*token) return NULL;
@@ -196,6 +199,7 @@ static void new_token(const char *account, char *out, size_t cap) {
     g_tokens[g_token_count].account[ACC_LEN - 1] = 0;
     g_tokens[g_token_count].exp = time(NULL) + 7 * 24 * 3600;
     g_token_count++;
+    save_tokens();
 }
 
 /* ------------------------------ 数据持久化 ------------------------------ */
@@ -280,6 +284,54 @@ static void load_carts(void) {
         g_cart_count++;
     }
     fclose(f);
+}
+
+static void save_tokens(void) {
+    FILE *f = fopen("data/tokens.txt", "w");
+    int i;
+    if (!f) return;
+    for (i = 0; i < g_token_count; i++) {
+        fprintf(f, "%s|%s|%ld\n", g_tokens[i].token, g_tokens[i].account, (long)g_tokens[i].exp);
+    }
+    fclose(f);
+}
+
+static void load_tokens(void) {
+    FILE *f = fopen("data/tokens.txt", "r");
+    char line[512];
+    long now = (long)time(NULL);
+    if (!f) return;
+    while (fgets(line, sizeof line, f) && g_token_count < MAX_TOKENS) {
+        char *p1, *p2, *nl;
+        long exp;
+        nl = strchr(line, '\n'); if (nl) *nl = 0;
+        nl = strchr(line, '\r'); if (nl) *nl = 0;
+        p1 = strchr(line, '|'); if (!p1) continue;
+        *p1++ = 0;
+        p2 = strchr(p1, '|'); if (!p2) continue;
+        *p2++ = 0;
+        exp = atol(p2);
+        if (exp < now) continue;
+        memset(&g_tokens[g_token_count], 0, sizeof(Token));
+        strncpy(g_tokens[g_token_count].token, line, TOKEN_LEN - 1);
+        strncpy(g_tokens[g_token_count].account, p1, ACC_LEN - 1);
+        g_tokens[g_token_count].exp = (time_t)exp;
+        g_token_count++;
+    }
+    fclose(f);
+}
+
+static void revoke_token(const char *token) {
+    int i, j;
+    if (!token || !*token) return;
+    for (i = 0; i < g_token_count; i++) {
+        if (strcmp(g_tokens[i].token, token) == 0) {
+            for (j = i; j + 1 < g_token_count; j++) g_tokens[j] = g_tokens[j + 1];
+            g_token_count--;
+            save_tokens();
+            return;
+        }
+    }
 }
 
 static Cart *get_cart(const char *account, int create) {
@@ -903,6 +955,12 @@ static void handle_client(sock_t s) {
         return;
     }
 
+    if (strcmp(req.path, "/api/auth/logout") == 0 && strcmp(req.method, "POST") == 0) {
+        revoke_token(req.auth);
+        respond_json(s, 200, "OK", "{\"ok\":true}");
+        return;
+    }
+
     if (strcmp(req.path, "/api/auth/me") == 0 && strcmp(req.method, "GET") == 0) {
         Token *t = find_token(req.auth);
         if (!t) { respond_json(s, 401, "Unauthorized", "{\"error\":\"not logged in\"}"); return; }
@@ -1238,6 +1296,7 @@ int main(int argc, char **argv) {
 
     srand((unsigned)time(NULL));
     load_users();
+    load_tokens();
     load_carts();
     load_addresses();
     load_orders();
