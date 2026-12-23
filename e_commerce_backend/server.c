@@ -310,7 +310,7 @@ static void cart_change(Cart *c, const char *id, int delta) {
         if (sscanf(seg, "%31[^:]:%d", pid, &qty) == 2) {
             if (strcmp(pid, id) == 0) {
                 found = 1;
-                qty += delta;
+                qty = (delta == 0) ? 0 : (qty + delta);
             }
             if (qty > 0 && *buf != 0) strcat(buf, ",");
             if (qty > 0) {
