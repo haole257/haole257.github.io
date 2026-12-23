@@ -225,3 +225,59 @@ html.dark body{background:#060312}
 .cover-preview{position:relative;display:inline-block}
 .cover-rm-btn{position:absolute;top:-6px;right:-6px;width:24px;height:24px;border-radius:50%;border:none;background:#f87171;color:#fff;cursor:pointer;font-size:0.75em;display:flex;align-items:center;justify-content:center;transition:all var(--t)}
 .cover-rm-btn:hover{transform:scale(1.15)}
+
+/* ============================================================
+   特效合集附加样式（线条背景 / 雪花 / 点击文字 / 彩虹字体 / 播放器）
+   ============================================================ */
+@keyframes rainbowFlow{0%{background-position:0% 50%}100%{background-position:300% 50%}}
+.rainbow-text{background:linear-gradient(90deg,#ff5f6d,#ffc371,#47e6b1,#4facfe,#c471f5,#ff5f6d);background-size:300% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;animation:rainbowFlow 3.2s linear infinite;font-weight:inherit}
+.nav-logo{background:linear-gradient(90deg,#c084fc,#f472b6,#67e8f9,#fbbf24,#c084fc)!important;background-size:300% 100%!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important;animation:rainbowFlow 4s linear infinite}
+.page-title{background:linear-gradient(90deg,#e9d5ff,#f0abfc,#67e8f9,#fbbf24,#e9d5ff)!important;background-size:300% 100%!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important;animation:rainbowFlow 5s linear infinite}
+.splash-name{background:linear-gradient(90deg,#ff5f6d,#ffc371,#47e6b1,#4facfe,#c471f5,#ff5f6d)!important;background-size:300% 100%!important;-webkit-background-clip:text!important;-webkit-text-fill-color:transparent!important;animation:rainbowFlow 2.6s linear infinite!important}
+.hero h1{background:linear-gradient(90deg,#ff5f6d,#ffc371,#47e6b1,#4facfe,#c471f5,#ff5f6d)!important;background-size:300% 100%!important;-webkit-background-clip:text!important;-webkit-text-fill-color:transparent!important;animation:rainbowFlow 4.2s linear infinite!important}
+.stat-num{background:linear-gradient(90deg,#c084fc,#f472b6,#67e8f9,#fbbf24,#c084fc);background-size:300% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent!important;animation:rainbowFlow 4.5s linear infinite}
+.feat-badge{background:linear-gradient(90deg,#c084fc,#f472b6,#67e8f9,#fbbf24,#c084fc)!important;background-size:300% 100%!important;color:transparent!important;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:rainbowFlow 4s linear infinite;border:1px solid var(--bdr)}
+
+/* 点击彩色文字 */
+.click-float-text{position:fixed;z-index:9999;pointer-events:none;font-family:"Space Grotesk","PingFang SC",sans-serif;font-weight:900;font-size:1.28em;white-space:nowrap;user-select:none;transform:translate(-50%,-50%);animation:clickFloat 1.4s cubic-bezier(0.16,0.84,0.44,1) forwards}
+@keyframes clickFloat{0%{opacity:0;transform:translate(-50%,-50%) scale(.5) rotate(0deg)}15%{opacity:1;transform:translate(-50%,-60%) scale(1.15) rotate(var(--rot))}100%{opacity:0;transform:translate(calc(-50% + var(--drift)),-220%) scale(.95) rotate(var(--rot))}}
+
+/* 音乐播放器 */
+.music-panel{padding:0!important;overflow:hidden;width:270px}
+.mp-card{padding:18px;display:flex;flex-direction:column;align-items:center;gap:7px;background:linear-gradient(160deg,rgba(124,58,237,0.14),rgba(224,64,144,0.08));border-radius:var(--r)}
+.mp-disc{width:74px;height:74px;border-radius:50%;background:conic-gradient(#1a1030,#3b2667,#1a1030,#3b2667,#1a1030);display:flex;align-items:center;justify-content:center;box-shadow:0 4px 18px rgba(0,0,0,0.35),inset 0 0 0 6px rgba(255,255,255,0.06);position:relative}
+.mp-disc.spinning{animation:mpSpin 5s linear infinite}
+@keyframes mpSpin{to{transform:rotate(360deg)}}
+.mp-disc-inner{width:38px;height:38px;border-radius:50%;background:linear-gradient(135deg,var(--c1),var(--c2));display:flex;align-items:center;justify-content:center;font-size:1.15em;box-shadow:0 0 12px rgba(224,64,144,0.5)}
+.mp-title{font-family:"Space Grotesk",sans-serif;font-weight:700;font-size:1.02em;color:var(--text);margin-top:4px;letter-spacing:.5px}
+.mp-artist{font-size:.76em;color:var(--text2);font-family:"Space Grotesk",sans-serif}
+.mp-bar{width:100%;height:5px;border-radius:4px;background:rgba(255,255,255,0.16);cursor:pointer;overflow:hidden;margin-top:4px}
+.mp-fill{height:100%;width:0;border-radius:4px;background:linear-gradient(90deg,var(--c1),var(--c2),var(--c3));transition:width .15s linear}
+.mp-time{width:100%;display:flex;justify-content:space-between;font-size:.68em;color:var(--text2);font-family:"Space Grotesk",sans-serif}
+.mp-ctrl{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:3px}
+.mp-btn{border:none;background:transparent;color:var(--text2);cursor:pointer;font-size:1.05em;width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;transition:all .25s}
+.mp-btn:hover{color:var(--c1);background:rgba(124,58,237,0.12);transform:scale(1.1)}
+.mp-btn.mp-main{width:40px;height:40px;font-size:1.15em;color:#fff;background:linear-gradient(135deg,var(--c1),var(--c2));box-shadow:0 4px 16px rgba(124,58,237,0.35)}
+.mp-btn.mp-main:hover{color:#fff;transform:scale(1.08)}
+.mp-btn.mp-side.off{opacity:.35}
+.mp-vol{display:flex;align-items:center;gap:8px;width:100%;font-size:.8em;margin-top:2px}
+.mp-vol input{flex:1;accent-color:#c084fc;height:3px;cursor:pointer}
+/* 避免回到顶部按钮与音乐按钮/面板重叠 */
+.back-top{right:84px!important;bottom:26px!important}
+@media(max-width:520px){.music-panel{width:246px}}
+/* 导航窄屏适配与品牌不换行 */
+.nav-logo{white-space:nowrap;flex-shrink:0}
+@media(max-width:520px){
+  .nav{padding:10px 12px;gap:6px}
+  .nav-links{gap:0}
+  .nav-links a{padding:6px 7px;font-size:.68em;letter-spacing:0}
+  .nav-logo{font-size:.95em;letter-spacing:1px;gap:4px}
+  .theme-btn{width:34px;height:34px;margin-left:4px;flex-shrink:0}
+}
+/* 导航链接不换行（窄屏） */
+.nav-links a{white-space:nowrap}
+@media(max-width:520px){
+  .nav{padding:8px 10px;gap:5px}
+  .nav-links a{padding:6px 4px;font-size:.64em}
+  .nav-logo{font-size:.9em;letter-spacing:0}
+}
