@@ -23,9 +23,15 @@
  *   POST   /api/addresses       {"id?":"a1","name":"...","phone":"...","region":"...","detail":"...","isDefault":1}
  *   DELETE /api/addresses?id=a1 Authorization: Bearer <token>
  *   POST   /api/addresses/default {"id":"a1"}   Authorization: Bearer <token>
- *   POST   /api/checkout        {"addressId":"a1"} 或 {"addressId":"a1","itemId":"p1","qty":1}
+ *   POST   /api/checkout        {"addressId":"a1","payMethod":"alipay|balance"}
  *   GET    /api/orders          Authorization: Bearer <token>
- *   POST   /api/orders/action   {"id":"GS...","action":"ship|receive|cancel"}   (receive 时从账户余额扣除订单金额)
+ *   POST   /api/pay/qrcode      {"id":"GS..."}  生成/刷新支付宝沙箱支付二维码
+ *   GET    /api/pay/status?id=GS...             查询支付宝支付状态（轮询）
+ *   POST   /api/orders/action   {"id":"GS...","action":"ship|receive|cancel"}   (余额支付订单 receive 时从账户余额扣除订单金额；支付宝已支付订单不重复扣余额)
+ *
+ * 支付宝沙箱配置（不入库）:
+ *   将应用私钥 PEM 放到 data/alipay_private.pem（可用环境变量 ALIPAY_PRIVATE_KEY_FILE 覆盖）
+ *   APPID 默认 9021000175614375，可用环境变量 ALIPAY_APP_ID 覆盖
  *
  * 数据文件: data/users.txt, data/tokens.txt, data/carts.txt, data/addresses.txt, data/orders.txt
  * 前端部署地址: https://haole257.github.io/e_commerce_website-src/
@@ -34,12 +40,19 @@
 #ifdef _WIN32
   #include <winsock2.h>
   #include <ws2tcpip.h>
+  #include <windows.h>
+  #include <winhttp.h>
   #include <direct.h>
   #pragma comment(lib, "ws2_32.lib")
+  #pragma comment(lib, "winhttp.lib")
   #define CLOSE_SOCK(s) closesocket(s)
   #define str_cmp_ci _stricmp
   #define str_ncmp_ci _strnicmp
   typedef SOCKET sock_t;
+  #include <openssl/evp.h>
+  #include <openssl/pem.h>
+  #include <openssl/bio.h>
+  #include <openssl/err.h>
 #else
   #include <sys/socket.h>
   #include <netinet/in.h>
@@ -60,6 +73,7 @@
 #include <stdint.h>
 #include <time.h>
 #include <ctype.h>
+#include <limits.h>
 
 /* ------------------------------ 商品数据 ------------------------------ */
 
@@ -119,6 +133,8 @@ static const Product *find_product(const char *id) {
 #define ORDER_ID_LEN 32
 #define ORDER_TIME_LEN 32
 #define ORDER_STATUS_LEN 16
+#define ORDER_PAY_LEN 16
+#define TRADE_NO_LEN 64
 
 typedef struct { char account[ACC_LEN]; char hash[HASH_LEN]; char name[NAME_LEN]; char phone[PHONE_LEN]; char uid[UID_LEN]; long long balance; char id_no[IDNO_LEN]; } User;
 typedef struct { char account[ACC_LEN]; char items[ITEMS_LEN]; } Cart;
@@ -143,6 +159,9 @@ typedef struct {
     char addr_phone[PHONE_LEN];
     char addr_region[REGION_LEN];
     char addr_detail[DETAIL_LEN];
+    char pay_method[ORDER_PAY_LEN];   /* "balance" 或 "alipay" */
+    int  paid;                        /* 支付宝扫码是否已支付 */
+    char trade_no[TRADE_NO_LEN];
 } Order;
 
 static User  g_users[MAX_USERS];
@@ -472,10 +491,12 @@ static void save_orders(void) {
     int i;
     if (!f) return;
     for (i = 0; i < g_order_count; i++) {
-        fprintf(f, "%s|%s|%s|%d|%s|%s|%s|%s|%s|%s\n",
+        fprintf(f, "%s|%s|%s|%d|%s|%s|%s|%s|%s|%s|%s|%d|%s\n",
             g_orders[i].account, g_orders[i].id, g_orders[i].items, g_orders[i].total,
             g_orders[i].status, g_orders[i].created, g_orders[i].addr_name,
-            g_orders[i].addr_phone, g_orders[i].addr_region, g_orders[i].addr_detail);
+            g_orders[i].addr_phone, g_orders[i].addr_region, g_orders[i].addr_detail,
+            g_orders[i].pay_method[0] ? g_orders[i].pay_method : "balance",
+            g_orders[i].paid, g_orders[i].trade_no);
     }
     fclose(f);
 }
@@ -485,9 +506,11 @@ static void load_orders(void) {
     char line[2048];
     if (!f) return;
     while (fgets(line, sizeof line, f) && g_order_count < MAX_ORDERS) {
-        char *parts[10];
+        char *parts[13];
+        int nparts;
         Order *o;
-        if (split_pipe(line, parts, 10) < 10) continue;
+        nparts = split_pipe(line, parts, 13);
+        if (nparts < 10) continue;
         o = &g_orders[g_order_count];
         memset(o, 0, sizeof *o);
         strncpy(o->account, parts[0], ACC_LEN - 1);
@@ -500,6 +523,10 @@ static void load_orders(void) {
         strncpy(o->addr_phone, parts[7], PHONE_LEN - 1);
         strncpy(o->addr_region, parts[8], REGION_LEN - 1);
         strncpy(o->addr_detail, parts[9], DETAIL_LEN - 1);
+        if (nparts >= 11 && parts[10][0]) strncpy(o->pay_method, parts[10], ORDER_PAY_LEN - 1);
+        else strcpy(o->pay_method, "balance");
+        if (nparts >= 12) o->paid = atoi(parts[11]);
+        if (nparts >= 13) strncpy(o->trade_no, parts[12], TRADE_NO_LEN - 1);
         if (!o->id[0] || !o->status[0]) continue;
         g_order_count++;
     }
@@ -607,6 +634,278 @@ static void json_escape(const char *s, char *out, size_t cap) {
     }
     out[n] = 0;
 }
+
+/* ------------------------------ 支付宝沙箱扫码支付 ------------------------------ */
+
+#define ALIPAY_APP_ID_DEFAULT "9021000175614375"
+#define ALIPAY_PRIVATE_KEY_DEFAULT "data/alipay_private.pem"
+
+#ifdef _WIN32
+
+typedef struct {
+    char key[32];
+    char value[2048];
+} AlipayParam;
+
+static int alipay_param_cmp(const void *a, const void *b) {
+    return strcmp(((const AlipayParam *)a)->key, ((const AlipayParam *)b)->key);
+}
+
+static void url_encode(const char *s, char *out, size_t cap) {
+    static const char hex[] = "0123456789ABCDEF";
+    size_t n = 0;
+    for (; s && *s && n + 4 < cap; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+            out[n++] = (char)c;
+        } else {
+            out[n++] = '%';
+            out[n++] = hex[c >> 4];
+            out[n++] = hex[c & 15];
+        }
+    }
+    out[n] = 0;
+}
+
+static int read_text_file(const char *path, char *buf, size_t cap) {
+    FILE *f;
+    size_t n;
+    if (!path || !*path || !buf || cap == 0) return 0;
+    f = fopen(path, "rb");
+    if (!f) return 0;
+    n = fread(buf, 1, cap - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    return n > 0;
+}
+
+static void alipay_beijing_time(char *out, size_t cap) {
+    time_t t = time(NULL) + 8 * 3600;
+    struct tm *g = gmtime(&t);
+    if (g) strftime(out, cap, "%Y-%m-%d %H:%M:%S", g);
+    else if (cap) out[0] = 0;
+}
+
+static int alipay_rsa2_sign(const char *content, const char *pem, char *out_b64, size_t cap) {
+    BIO *bio = BIO_new_mem_buf((const void *)pem, -1);
+    EVP_PKEY *pkey = NULL;
+    EVP_MD_CTX *ctx = NULL;
+    unsigned char sig[512];
+    size_t sig_len = sizeof sig;
+    int b64_len;
+    int ok = 0;
+
+    if (!bio) return 0;
+    pkey = PEM_read_bio_PrivateKey(bio, NULL, NULL, NULL);
+    BIO_free(bio);
+    if (!pkey) return 0;
+
+    ctx = EVP_MD_CTX_new();
+    if (!ctx) { EVP_PKEY_free(pkey); return 0; }
+    if (EVP_DigestSignInit(ctx, NULL, EVP_sha256(), NULL, pkey) == 1 &&
+        EVP_DigestSignUpdate(ctx, content, strlen(content)) == 1 &&
+        EVP_DigestSignFinal(ctx, sig, &sig_len) == 1 &&
+        sig_len <= (size_t)INT_MAX) {
+        if ((size_t)((sig_len + 2) / 3) * 4 + 1 <= cap) {
+            b64_len = EVP_EncodeBlock((unsigned char *)out_b64, sig, (int)sig_len);
+            if (b64_len > 0) {
+                out_b64[b64_len] = 0;
+                ok = 1;
+            }
+        }
+    }
+    EVP_MD_CTX_free(ctx);
+    EVP_PKEY_free(pkey);
+    return ok;
+}
+
+static int alipay_https_post(const char *body, char *resp, size_t cap, char *err, size_t err_cap) {
+    static const wchar_t HOST[] = L"openapi-sandbox.dl.alipaydev.com";
+    static const wchar_t PATH[] = L"/gateway.do";
+    static const wchar_t HEADERS[] = L"Content-Type: application/x-www-form-urlencoded;charset=utf-8\r\n";
+    HINTERNET ses = NULL, con = NULL, req = NULL;
+    DWORD total = 0, avail = 0, got = 0;
+    int ok = 0;
+
+    if (cap == 0) return 0;
+    resp[0] = 0;
+    ses = WinHttpOpen(L"GeekSelectAlipay/1.0",
+                      WINHTTP_ACCESS_TYPE_NO_PROXY,
+                      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!ses) { snprintf(err, err_cap, "初始化网络组件失败（%lu）", (unsigned long)GetLastError()); return 0; }
+    WinHttpSetTimeouts(ses, 5000, 5000, 8000, 8000);
+    con = WinHttpConnect(ses, HOST, INTERNET_DEFAULT_HTTPS_PORT, 0);
+    if (!con) { snprintf(err, err_cap, "连接支付宝网关失败（%lu）", (unsigned long)GetLastError()); goto done; }
+    req = WinHttpOpenRequest(con, L"POST", PATH, NULL, WINHTTP_NO_REFERER,
+                             WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+    if (!req) { snprintf(err, err_cap, "创建请求失败（%lu）", (unsigned long)GetLastError()); goto done; }
+    if (!WinHttpSendRequest(req, HEADERS, (DWORD)-1L, (LPVOID)body, (DWORD)strlen(body),
+                            (DWORD)strlen(body), 0) ||
+        !WinHttpReceiveResponse(req, NULL)) {
+        snprintf(err, err_cap, "请求支付宝网关失败（%lu）", (unsigned long)GetLastError());
+        goto done;
+    }
+    while (WinHttpQueryDataAvailable(req, &avail) && avail > 0) {
+        DWORD want = avail;
+        if ((size_t)total + want >= cap - 1) want = (DWORD)(cap - 1 - total);
+        if (want == 0) break;
+        if (!WinHttpReadData(req, resp + total, want, &got) || got == 0) break;
+        total += got;
+        resp[total] = 0;
+    }
+    if (total > 0) ok = 1;
+    else snprintf(err, err_cap, "支付宝网关返回了空响应");
+
+done:
+    if (req) WinHttpCloseHandle(req);
+    if (con) WinHttpCloseHandle(con);
+    if (ses) WinHttpCloseHandle(ses);
+    return ok;
+}
+
+static int alipay_call_api(const char *method, const char *biz, char *resp, size_t cap,
+                           char *err, size_t err_cap) {
+    const char *key_path = getenv("ALIPAY_PRIVATE_KEY_FILE");
+    const char *app_id = getenv("ALIPAY_APP_ID");
+    char pem[8192];
+    AlipayParam params[12];
+    int n = 0, i;
+    char ts[32];
+    char content[8192];
+    char sign_b64[1024];
+    char body[16384];
+    size_t cn = 0, bn = 0;
+    char tmp[4096];
+
+    if (!key_path || !*key_path) key_path = ALIPAY_PRIVATE_KEY_DEFAULT;
+    if (!app_id || !*app_id) app_id = ALIPAY_APP_ID_DEFAULT;
+    if (!read_text_file(key_path, pem, sizeof pem)) {
+        snprintf(err, err_cap, "支付宝未配置：缺少应用私钥文件 %s", key_path);
+        return 0;
+    }
+    alipay_beijing_time(ts, sizeof ts);
+
+    snprintf(params[n].key, sizeof params[n].key, "%s", "app_id");
+    snprintf(params[n].value, sizeof params[n].value, "%s", app_id); n++;
+    snprintf(params[n].key, sizeof params[n].key, "%s", "biz_content");
+    snprintf(params[n].value, sizeof params[n].value, "%s", biz); n++;
+    snprintf(params[n].key, sizeof params[n].key, "%s", "charset");
+    snprintf(params[n].value, sizeof params[n].value, "%s", "utf-8"); n++;
+    snprintf(params[n].key, sizeof params[n].key, "%s", "format");
+    snprintf(params[n].value, sizeof params[n].value, "%s", "JSON"); n++;
+    snprintf(params[n].key, sizeof params[n].key, "%s", "method");
+    snprintf(params[n].value, sizeof params[n].value, "%s", method); n++;
+    snprintf(params[n].key, sizeof params[n].key, "%s", "sign_type");
+    snprintf(params[n].value, sizeof params[n].value, "%s", "RSA2"); n++;
+    snprintf(params[n].key, sizeof params[n].key, "%s", "timestamp");
+    snprintf(params[n].value, sizeof params[n].value, "%s", ts); n++;
+    snprintf(params[n].key, sizeof params[n].key, "%s", "version");
+    snprintf(params[n].value, sizeof params[n].value, "%s", "1.0"); n++;
+
+    qsort(params, (size_t)n, sizeof params[0], alipay_param_cmp);
+    content[0] = 0;
+    for (i = 0; i < n; i++) {
+        cn += (size_t)snprintf(content + cn, sizeof content - cn, "%s%s=%s",
+                               i ? "&" : "", params[i].key, params[i].value);
+    }
+    if (!alipay_rsa2_sign(content, pem, sign_b64, sizeof sign_b64)) {
+        snprintf(err, err_cap, "支付宝应用私钥无效，无法完成 RSA2 签名");
+        return 0;
+    }
+    body[0] = 0;
+    for (i = 0; i < n; i++) {
+        url_encode(params[i].value, tmp, sizeof tmp);
+        bn += (size_t)snprintf(body + bn, sizeof body - bn, "%s%s=%s",
+                               i ? "&" : "", params[i].key, tmp);
+    }
+    url_encode(sign_b64, tmp, sizeof tmp);
+    snprintf(body + bn, sizeof body - bn, "&sign=%s", tmp);
+    return alipay_https_post(body, resp, cap, err, err_cap);
+}
+
+static int alipay_precreate(const char *order_id, int total_cents, char *qr, size_t qr_cap,
+                            char *err, size_t err_cap) {
+    char subject_raw[160], subject[512], biz[1024], resp[16384];
+    char code[32] = {0}, sub_code[128] = {0}, sub_msg[512] = {0};
+    int yuan = total_cents / 100, cent = total_cents % 100;
+
+    snprintf(subject_raw, sizeof subject_raw, "极客选品订单 %s", order_id);
+    json_escape(subject_raw, subject, sizeof subject);
+    snprintf(biz, sizeof biz,
+        "{\"out_trade_no\":\"%s\",\"total_amount\":\"%d.%02d\",\"subject\":\"%s\"}",
+        order_id, yuan, cent, subject);
+    if (!alipay_call_api("alipay.trade.precreate", biz, resp, sizeof resp, err, err_cap)) return 0;
+    if (!json_get_string(resp, "code", code, sizeof code)) {
+        snprintf(err, err_cap, "支付宝返回内容无法解析");
+        return 0;
+    }
+    if (strcmp(code, "10000") != 0) {
+        json_get_string(resp, "sub_code", sub_code, sizeof sub_code);
+        json_get_string(resp, "sub_msg", sub_msg, sizeof sub_msg);
+        if (strcmp(sub_code, "isv.invalid-signature") == 0) {
+            snprintf(err, err_cap, "支付宝验签失败：请确认沙箱应用已切换为「自定义密钥」并填入本机对应的应用公钥");
+        } else {
+            snprintf(err, err_cap, "支付宝下单失败：%s %s", sub_code[0] ? sub_code : code, sub_msg);
+        }
+        return 0;
+    }
+    if (!json_get_string(resp, "qr_code", qr, qr_cap) || !qr[0]) {
+        snprintf(err, err_cap, "支付宝未返回支付二维码");
+        return 0;
+    }
+    return 1;
+}
+
+static int alipay_query_paid(const char *order_id, int *paid, char *trade_no, size_t trade_no_cap,
+                             char *err, size_t err_cap) {
+    char biz[256], resp[16384];
+    char code[32] = {0}, sub_code[128] = {0}, sub_msg[512] = {0};
+    char status[64] = {0};
+
+    *paid = 0;
+    if (trade_no && trade_no_cap) trade_no[0] = 0;
+    snprintf(biz, sizeof biz, "{\"out_trade_no\":\"%s\"}", order_id);
+    if (!alipay_call_api("alipay.trade.query", biz, resp, sizeof resp, err, err_cap)) return 0;
+    if (!json_get_string(resp, "code", code, sizeof code)) {
+        snprintf(err, err_cap, "支付宝查询结果无法解析");
+        return 0;
+    }
+    if (strcmp(code, "10000") != 0) {
+        json_get_string(resp, "sub_code", sub_code, sizeof sub_code);
+        if (strcmp(sub_code, "ACQ.TRADE_NOT_EXIST") == 0) return 1;
+        json_get_string(resp, "sub_msg", sub_msg, sizeof sub_msg);
+        if (strcmp(sub_code, "isv.invalid-signature") == 0) {
+            snprintf(err, err_cap, "支付宝验签失败：请确认沙箱应用已切换为「自定义密钥」并填入本机对应的应用公钥");
+        } else {
+            snprintf(err, err_cap, "支付宝查单失败：%s %s", sub_code[0] ? sub_code : code, sub_msg);
+        }
+        return 0;
+    }
+    json_get_string(resp, "trade_status", status, sizeof status);
+    if (strcmp(status, "TRADE_SUCCESS") == 0 || strcmp(status, "TRADE_FINISHED") == 0) {
+        *paid = 1;
+        if (trade_no && trade_no_cap) json_get_string(resp, "trade_no", trade_no, trade_no_cap);
+    }
+    return 1;
+}
+
+#else /* 非 Windows 环境下不启用支付宝沙箱（仅保留可编译的占位实现） */
+
+static int alipay_precreate(const char *order_id, int total_cents, char *qr, size_t qr_cap,
+                            char *err, size_t err_cap) {
+    (void)order_id; (void)total_cents; (void)qr; (void)qr_cap;
+    snprintf(err, err_cap, "当前构建不支持支付宝沙箱，请在 Windows 环境运行");
+    return 0;
+}
+
+static int alipay_query_paid(const char *order_id, int *paid, char *trade_no, size_t trade_no_cap,
+                             char *err, size_t err_cap) {
+    (void)order_id; (void)paid; (void)trade_no; (void)trade_no_cap;
+    snprintf(err, err_cap, "当前构建不支持支付宝沙箱，请在 Windows 环境运行");
+    return 0;
+}
+
+#endif
 
 /* ------------------------------ HTTP 基础 ------------------------------ */
 
@@ -782,15 +1081,17 @@ static void output_addresses(sock_t s, const char *account) {
 static size_t output_order_obj(const Order *o, char *out, size_t cap) {
     size_t n = 0;
     int count = 0, first = 1;
-    char an[192], ap[96], ar[288], ad[448];
+    char an[192], ap[96], ar[288], ad[448], tn[160];
     const char *p = o->items;
+    const char *pm = (o->pay_method[0] && strcmp(o->pay_method, "balance") != 0) ? o->pay_method : "balance";
     json_escape(o->addr_name, an, sizeof an);
     json_escape(o->addr_phone, ap, sizeof ap);
     json_escape(o->addr_region, ar, sizeof ar);
     json_escape(o->addr_detail, ad, sizeof ad);
+    json_escape(o->trade_no, tn, sizeof tn);
     n += (size_t)snprintf(out + n, cap - n,
-        "{\"id\":\"%s\",\"status\":\"%s\",\"createdAt\":\"%s\",\"total\":%d,\"items\":[",
-        o->id, o->status, o->created, o->total);
+        "{\"id\":\"%s\",\"status\":\"%s\",\"createdAt\":\"%s\",\"total\":%d,\"payMethod\":\"%s\",\"paid\":%s,\"tradeNo\":\"%s\",\"items\":[",
+        o->id, o->status, o->created, o->total, pm, o->paid ? "true" : "false", tn);
     while (*p) {
         char pid[32] = {0};
         int qty = 0;
@@ -1210,6 +1511,105 @@ static void handle_client(sock_t s) {
         return;
     }
 
+    if (strcmp(req.path, "/api/pay/qrcode") == 0 && strcmp(req.method, "POST") == 0) {
+        Token *t = find_token(req.auth);
+        char id[ORDER_ID_LEN] = {0};
+        Order *o = NULL;
+        int i;
+        if (!t) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
+        if (!json_get_string(req.body, "id", id, sizeof id)) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"参数错误\"}");
+            return;
+        }
+        for (i = 0; i < g_order_count; i++) {
+            if (strcmp(g_orders[i].account, t->account) == 0 && strcmp(g_orders[i].id, id) == 0) {
+                o = &g_orders[i];
+                break;
+            }
+        }
+        if (!o) { respond_json(s, 404, "Not Found", "{\"error\":\"订单不存在\"}"); return; }
+        if (strcmp(o->pay_method, "alipay") != 0) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"该订单不是支付宝支付订单\"}");
+            return;
+        }
+        if (strcmp(o->status, "pending") != 0 && strcmp(o->status, "shipped") != 0) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"当前订单状态无需支付\"}");
+            return;
+        }
+        if (o->paid) {
+            char out[256];
+            snprintf(out, sizeof out, "{\"ok\":true,\"paid\":true,\"orderId\":\"%s\"}", o->id);
+            respond_json(s, 200, "OK", out);
+            return;
+        }
+        {
+            char qr[2048], err[512], qr_esc[4096], err_esc[1024], out[6400];
+            if (!alipay_precreate(o->id, o->total * 100, qr, sizeof qr, err, sizeof err)) {
+                json_escape(err, err_esc, sizeof err_esc);
+                snprintf(out, sizeof out, "{\"error\":\"%s\"}", err_esc);
+                respond_json(s, 502, "Bad Gateway", out);
+                return;
+            }
+            json_escape(qr, qr_esc, sizeof qr_esc);
+            snprintf(out, sizeof out,
+                "{\"ok\":true,\"paid\":false,\"orderId\":\"%s\",\"total\":%d,\"qrCode\":\"%s\"}",
+                o->id, o->total, qr_esc);
+            respond_json(s, 200, "OK", out);
+        }
+        return;
+    }
+
+    if (strcmp(req.path, "/api/pay/status") == 0 && strcmp(req.method, "GET") == 0) {
+        Token *t = find_token(req.auth);
+        const char *id_val = query_value(&req, "id");
+        char id[ORDER_ID_LEN] = {0};
+        Order *o = NULL;
+        int i;
+        if (!t) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
+        if (id_val) strncpy(id, id_val, sizeof id - 1);
+        if (!id[0]) { respond_json(s, 400, "Bad Request", "{\"error\":\"参数错误\"}"); return; }
+        for (i = 0; i < g_order_count; i++) {
+            if (strcmp(g_orders[i].account, t->account) == 0 && strcmp(g_orders[i].id, id) == 0) {
+                o = &g_orders[i];
+                break;
+            }
+        }
+        if (!o) { respond_json(s, 404, "Not Found", "{\"error\":\"订单不存在\"}"); return; }
+        if (strcmp(o->pay_method, "alipay") != 0) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"该订单不是支付宝支付订单\"}");
+            return;
+        }
+        if (o->paid) {
+            char tn[160], out[512];
+            json_escape(o->trade_no, tn, sizeof tn);
+            snprintf(out, sizeof out, "{\"ok\":true,\"paid\":true,\"tradeNo\":\"%s\"}", tn);
+            respond_json(s, 200, "OK", out);
+            return;
+        }
+        {
+            int paid = 0;
+            char trade_no[TRADE_NO_LEN] = {0}, err[512], err_esc[1024], out[1024];
+            if (!alipay_query_paid(o->id, &paid, trade_no, sizeof trade_no, err, sizeof err)) {
+                json_escape(err, err_esc, sizeof err_esc);
+                snprintf(out, sizeof out, "{\"error\":\"%s\"}", err_esc);
+                respond_json(s, 502, "Bad Gateway", out);
+                return;
+            }
+            if (paid) {
+                char tn[160];
+                o->paid = 1;
+                strncpy(o->trade_no, trade_no, TRADE_NO_LEN - 1);
+                save_orders();
+                json_escape(o->trade_no, tn, sizeof tn);
+                snprintf(out, sizeof out, "{\"ok\":true,\"paid\":true,\"tradeNo\":\"%s\"}", tn);
+            } else {
+                snprintf(out, sizeof out, "{\"ok\":true,\"paid\":false,\"tradeStatus\":\"WAIT_BUYER_PAY\"}");
+            }
+            respond_json(s, 200, "OK", out);
+        }
+        return;
+    }
+
     if (strcmp(req.path, "/api/orders/action") == 0 && strcmp(req.method, "POST") == 0) {
         Token *t = find_token(req.auth);
         char id[ORDER_ID_LEN] = {0}, action[16] = {0};
@@ -1229,23 +1629,39 @@ static void handle_client(sock_t s) {
         }
         if (!o) { respond_json(s, 404, "Not Found", "{\"error\":\"订单不存在\"}"); return; }
         if (strcmp(action, "ship") == 0 && strcmp(o->status, "pending") == 0) {
-            strcpy(o->status, "shipped");
-        } else if (strcmp(action, "receive") == 0 && strcmp(o->status, "shipped") == 0) {
-            User *buyer = find_user(t->account);
-            long long cost = (long long)o->total * 100;
-            if (!buyer) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
-            if (buyer->balance < cost) {
-                char msg[256];
-                snprintf(msg, sizeof msg,
-                    "{\"error\":\"账户余额不足，需支付 ¥%lld.%02lld，当前余额 ¥%lld.%02lld\"}",
-                    cost / 100, cost % 100, buyer->balance / 100, buyer->balance % 100);
-                respond_json(s, 400, "Bad Request", msg);
+            if (strcmp(o->pay_method, "alipay") == 0 && !o->paid) {
+                respond_json(s, 400, "Bad Request", "{\"error\":\"支付宝订单尚未支付，不能发货\"}");
                 return;
             }
-            buyer->balance -= cost;
-            save_users();
+            strcpy(o->status, "shipped");
+        } else if (strcmp(action, "receive") == 0 && strcmp(o->status, "shipped") == 0) {
+            if (strcmp(o->pay_method, "alipay") == 0) {
+                if (!o->paid) {
+                    respond_json(s, 400, "Bad Request", "{\"error\":\"支付宝订单尚未支付\"}");
+                    return;
+                }
+                /* 支付宝已支付，确认收货时不再从账户余额扣款 */
+            } else {
+                User *buyer = find_user(t->account);
+                long long cost = (long long)o->total * 100;
+                if (!buyer) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
+                if (buyer->balance < cost) {
+                    char msg[256];
+                    snprintf(msg, sizeof msg,
+                        "{\"error\":\"账户余额不足，需支付 ¥%lld.%02lld，当前余额 ¥%lld.%02lld\"}",
+                        cost / 100, cost % 100, buyer->balance / 100, buyer->balance % 100);
+                    respond_json(s, 400, "Bad Request", msg);
+                    return;
+                }
+                buyer->balance -= cost;
+                save_users();
+            }
             strcpy(o->status, "done");
         } else if (strcmp(action, "cancel") == 0 && strcmp(o->status, "pending") == 0) {
+            if (strcmp(o->pay_method, "alipay") == 0 && o->paid) {
+                respond_json(s, 400, "Bad Request", "{\"error\":\"订单已支付，暂不支持取消\"}");
+                return;
+            }
             strcpy(o->status, "cancelled");
         } else {
             respond_json(s, 400, "Bad Request", "{\"error\":\"当前订单状态不可执行该操作\"}");
@@ -1261,6 +1677,7 @@ static void handle_client(sock_t s) {
         char address_id[ADDR_ID_LEN] = {0};
         char item_id[32] = {0};
         char items_buf[ITEMS_LEN] = {0};
+        char pay_method[ORDER_PAY_LEN] = "balance";
         int qty = 0, direct = 0, total = 0, i;
         Address *addr;
         Cart *c;
@@ -1271,6 +1688,10 @@ static void handle_client(sock_t s) {
         if (!json_get_string(req.body, "addressId", address_id, sizeof address_id)) {
             respond_json(s, 400, "Bad Request", "{\"error\":\"请选择收货地址\"}");
             return;
+        }
+        if (json_get_string(req.body, "payMethod", pay_method, sizeof pay_method) &&
+            strcmp(pay_method, "alipay") != 0) {
+            strcpy(pay_method, "balance");
         }
         addr = find_address(t->account, address_id);
         if (!addr) { respond_json(s, 400, "Bad Request", "{\"error\":\"收货地址不存在，请重新选择\"}"); return; }
@@ -1369,7 +1790,34 @@ static void handle_client(sock_t s) {
         strncpy(o->addr_phone, addr->phone, PHONE_LEN - 1);
         strncpy(o->addr_region, addr->region, REGION_LEN - 1);
         strncpy(o->addr_detail, addr->detail, DETAIL_LEN - 1);
+        strncpy(o->pay_method, pay_method, ORDER_PAY_LEN - 1);
+        o->paid = 0;
+        o->trade_no[0] = 0;
         g_order_count++;
+
+        if (strcmp(o->pay_method, "alipay") == 0) {
+            char qr[2048], err[512], qr_esc[4096], err_esc[1024];
+            char obj[4096], out[6400];
+            if (!alipay_precreate(o->id, o->total * 100, qr, sizeof qr, err, sizeof err)) {
+                g_order_count--;
+                memset(o, 0, sizeof *o);
+                json_escape(err, err_esc, sizeof err_esc);
+                snprintf(out, sizeof out, "{\"error\":\"%s\"}", err_esc);
+                respond_json(s, 502, "Bad Gateway", out);
+                return;
+            }
+            save_orders();
+            if (!direct && c) {
+                c->items[0] = 0;
+                save_carts();
+            }
+            output_order_obj(o, obj, sizeof obj);
+            json_escape(qr, qr_esc, sizeof qr_esc);
+            snprintf(out, sizeof out, "{\"ok\":true,\"order\":%s,\"pay\":{\"qrCode\":\"%s\"}}", obj, qr_esc);
+            respond_json(s, 200, "OK", out);
+            return;
+        }
+
         save_orders();
 
         if (!direct && c) {

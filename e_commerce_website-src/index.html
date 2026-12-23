@@ -288,7 +288,7 @@
       <div class="cart-items" id="cartItems"></div>
       <div class="drawer-foot">
         <div class="cart-total"><span>合计</span><strong id="cartTotal">¥0</strong></div>
-        <p class="cart-note">演示站点不会产生真实支付</p>
+        <p class="cart-note">演示环境：支付宝沙箱 / 虚拟余额，不会产生真实扣款</p>
         <button class="btn btn-primary btn-block" id="checkoutBtn">去结算</button>
       </div>
     </aside>
@@ -311,6 +311,27 @@
         <div class="checkout-section">
           <div class="checkout-section-head"><h3>收货地址</h3><button type="button" class="link-btn" id="checkoutManageAddr">管理地址</button></div>
           <div class="address-list" id="checkoutAddresses"></div>
+        </div>
+        <div class="checkout-section">
+          <div class="checkout-section-head"><h3>支付方式</h3></div>
+          <div class="pay-method-list" id="checkoutPayMethods">
+            <label class="pay-method-option active" data-pay="alipay">
+              <input type="radio" name="checkoutPay" value="alipay" checked>
+              <span class="pay-method-icon alipay">支</span>
+              <span class="pay-method-info">
+                <strong>支付宝扫码支付</strong>
+                <em>沙箱环境 · 下单后出示二维码，用支付宝沙箱 App 扫码付款</em>
+              </span>
+            </label>
+            <label class="pay-method-option" data-pay="balance">
+              <input type="radio" name="checkoutPay" value="balance">
+              <span class="pay-method-icon balance">¥</span>
+              <span class="pay-method-info">
+                <strong>账户余额</strong>
+                <em>下单后不立即扣款，确认收货时从身份信息余额中扣除</em>
+              </span>
+            </label>
+          </div>
         </div>
         <div class="checkout-section">
           <div class="checkout-section-head"><h3>商品清单</h3><span class="muted" id="checkoutCount"></span></div>
@@ -362,6 +383,25 @@
     </div>
   </div>
 
+  <!-- 支付宝扫码支付弹窗 -->
+  <div class="modal-overlay hidden" id="payOverlay">
+    <div class="panel-modal pay-modal" role="dialog" aria-modal="true" aria-label="支付宝扫码支付">
+      <button class="modal-close" id="payClose" aria-label="关闭">&times;</button>
+      <h2 class="panel-title">支付宝扫码支付</h2>
+      <div class="pay-body">
+        <p class="pay-order">订单号 <b id="payOrderId"></b></p>
+        <div class="pay-amount">应付金额 <strong id="payAmount">¥0</strong></div>
+        <div class="pay-qr-box" id="payQrBox"><div class="mini-empty">正在生成支付宝二维码…</div></div>
+        <p class="pay-status" id="payStatus">请使用支付宝沙箱 App 扫码支付，支付成功后会自动确认</p>
+        <p class="pay-tip">沙箱测试买家账号：rgvhsx1963@sandbox.com（登录密码 / 支付密码均为 111111）</p>
+        <div class="pay-actions">
+          <button type="button" class="btn btn-outline" id="payRefreshBtn">我已完成支付，刷新状态</button>
+          <button type="button" class="btn btn-ghost" id="payCloseBtn">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 身份信息弹窗 -->
   <div class="modal-overlay hidden" id="accountOverlay">
     <div class="panel-modal account-modal" role="dialog" aria-modal="true" aria-label="身份信息">
@@ -374,6 +414,7 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="config.js"></script>
+  <script src="qrcode.min.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

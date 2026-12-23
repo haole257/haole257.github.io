@@ -2,3 +2,4 @@ server
 server.exe
 *.o
 data/
+*.dll

@@ -26,7 +26,11 @@
   let detailQty = 1;
   let checkoutMode = null;      // { type: 'cart' } 或 { type: 'direct', id, qty }
   let checkoutAddrId = '';
+  let checkoutPayMethod = 'alipay';
   let addressReturnTo = null;   // 'checkout' | null
+  let payOrderId = '';
+  let payPollTimer = null;
+  let payChecking = false;
 
   const ORDER_STATUS = {
     pending: { text: '待发货', cls: 'pending' },
@@ -598,6 +602,9 @@
   function openCheckout(mode) {
     checkoutMode = mode;
     checkoutAddrId = '';
+    checkoutPayMethod = 'alipay';
+    $$('input[name="checkoutPay"]').forEach((r) => { r.checked = r.value === checkoutPayMethod; });
+    $$('#checkoutPayMethods .pay-method-option').forEach((el) => el.classList.toggle('active', el.dataset.pay === checkoutPayMethod));
     $('#checkoutOverlay').classList.remove('hidden');
     document.body.style.overflow = 'hidden';
     renderCheckoutItems();
@@ -621,17 +628,19 @@
     btn.disabled = true;
     btn.textContent = '提交中...';
     try {
-      const body = { addressId: checkoutAddrId };
+      const body = { addressId: checkoutAddrId, payMethod: checkoutPayMethod };
       if (checkoutMode.type === 'direct') {
         body.itemId = checkoutMode.id;
         body.qty = checkoutMode.qty;
       }
       const data = await api('/api/checkout', { method: 'POST', auth: true, body: body });
       const orderId = data.order ? data.order.id : '';
+      const payQr = data.pay && data.pay.qrCode ? data.pay.qrCode : '';
       closeCheckout();
-      toast('下单成功，订单号 ' + orderId);
+      toast(payQr ? '下单成功，请扫码完成支付宝支付' : '下单成功，订单号 ' + orderId);
       await refreshCart(true);
       await openOrders();
+      if (payQr) openPayModal(orderId, payQr, data.order);
     } catch (e) {
       toast(e.message);
     } finally {
@@ -648,15 +657,33 @@
       return;
     }
     box.innerHTML = orders.map((o) => {
-      const st = ORDER_STATUS[o.status] || { text: o.status, cls: '' };
+      const isAlipay = o.payMethod === 'alipay';
+      const unpaidAlipay = isAlipay && !o.paid && o.status === 'pending';
+      const st = unpaidAlipay ? { text: '待支付', cls: 'unpaid' } : (ORDER_STATUS[o.status] || { text: o.status, cls: '' });
       const itemTotal = (o.items || []).reduce((sum, it) => sum + it.price * it.qty, 0);
       let actions = '';
-      if (o.status === 'pending') {
+      if (unpaidAlipay) {
+        actions = `<button type="button" class="btn btn-primary btn-sm" data-order-act="pay" data-id="${esc(o.id)}">去支付</button>
+                   <button type="button" class="btn btn-ghost btn-sm" data-order-act="cancel" data-id="${esc(o.id)}">取消订单</button>`;
+      } else if (o.status === 'pending') {
         actions = `<button type="button" class="btn btn-outline btn-sm" data-order-act="ship" data-id="${esc(o.id)}">模拟发货</button>
                    <button type="button" class="btn btn-ghost btn-sm" data-order-act="cancel" data-id="${esc(o.id)}">取消订单</button>`;
       } else if (o.status === 'shipped') {
         actions = `<button type="button" class="btn btn-primary btn-sm" data-order-act="receive" data-id="${esc(o.id)}">确认收货</button>`;
       }
+      let payHint = '';
+      if (unpaidAlipay) {
+        payHint = '<p class="order-pay-hint">订单待支付，请点击“去支付”并扫码完成支付宝付款</p>';
+      } else if (o.status === 'shipped') {
+        payHint = (isAlipay && o.paid)
+          ? '<p class="order-pay-hint paid">支付宝已支付；确认收货后不再从账户余额扣款</p>'
+          : `<p class="order-pay-hint">确认收货后将从账户余额扣除 ${money(itemTotal || o.total)}</p>`;
+      } else if (o.status === 'done') {
+        payHint = (isAlipay && o.paid)
+          ? `<p class="order-pay-hint paid">已通过支付宝支付 ${money(itemTotal || o.total)}</p>`
+          : `<p class="order-pay-hint paid">已从账户余额扣除 ${money(itemTotal || o.total)}</p>`;
+      }
+      const payTag = isAlipay ? (o.paid ? '支付宝已支付' : '支付宝待支付') : '余额支付';
       return `<article class="order-card">
         <header class="order-head">
           <span class="order-id">订单号 <b>${esc(o.id)}</b></span>
@@ -673,10 +700,10 @@
         <div class="order-addr">收货：${esc(o.address.name)} ${esc(o.address.phone)} · ${esc(o.address.region)} ${esc(o.address.detail)}</div>
         <footer class="order-foot">
           <span class="order-time">${esc(o.createdAt)}</span>
+          <span class="order-pay-tag">${payTag}</span>
           <span class="order-total">共 ${o.count} 件 · 合计 <strong>${money(itemTotal || o.total)}</strong></span>
         </footer>
-        ${o.status === 'shipped' ? `<p class="order-pay-hint">确认收货后将从账户余额扣除 ${money(itemTotal || o.total)}</p>` : ''}
-        ${o.status === 'done' ? `<p class="order-pay-hint paid">已从账户余额扣除 ${money(itemTotal || o.total)}</p>` : ''}
+        ${payHint}
         ${actions ? `<div class="order-actions">${actions}</div>` : ''}
       </article>`;
     }).join('');
@@ -701,19 +728,117 @@
   }
 
   async function orderAction(id, action) {
+    if (action === 'pay') { await openPayModal(id); return; }
     try {
       const target = orders.find((o) => o.id === id);
       const data = await api('/api/orders/action', { method: 'POST', auth: true, body: { id: id, action: action } });
       orders = data.orders || [];
       renderOrders();
       if (action === 'receive') {
-        const paid = money(target ? target.total : 0);
-        toast('已确认收货，已从账户余额扣除 ' + paid);
-        if (accountInfo) fetchAccount().catch(() => {});
+        if (target && target.payMethod === 'alipay' && target.paid) {
+          toast('已确认收货（支付宝已支付，未扣账户余额）');
+        } else {
+          const paid = money(target ? target.total : 0);
+          toast('已确认收货，已从账户余额扣除 ' + paid);
+          if (accountInfo) fetchAccount().catch(() => {});
+        }
       } else {
         toast(action === 'ship' ? '已模拟发货' : '订单已取消');
       }
     } catch (e) { toast(e.message); }
+  }
+
+  /* ---------------------- 支付宝扫码支付 ---------------------- */
+  function renderQrCode(text) {
+    const box = $('#payQrBox');
+    try {
+      if (typeof qrcode !== 'function') throw new Error('二维码库未加载');
+      const qr = qrcode(0, 'M');
+      qr.addData(text);
+      qr.make();
+      box.innerHTML = '<img alt="支付宝支付二维码" src="' + qr.createDataURL(6, 16) + '">';
+    } catch (e) {
+      box.innerHTML = '<div class="mini-empty">二维码生成失败，请点击刷新重试</div>';
+    }
+  }
+
+  function stopPayPolling() {
+    if (payPollTimer) { clearInterval(payPollTimer); payPollTimer = null; }
+  }
+
+  function closePayModal() {
+    stopPayPolling();
+    $('#payOverlay').classList.add('hidden');
+    payOrderId = '';
+    payChecking = false;
+    syncBodyOverflow();
+  }
+
+  async function refreshOrdersSilent() {
+    try {
+      const data = await api('/api/orders', { auth: true });
+      orders = data.orders || [];
+      renderOrders();
+    } catch (e) { /* noop */ }
+  }
+
+  async function handlePaySuccess() {
+    if (!payOrderId) return;
+    const id = payOrderId;
+    stopPayPolling();
+    await refreshOrdersSilent();
+    closePayModal();
+    toast('支付宝支付成功，订单 ' + id + ' 已进入待发货');
+  }
+
+  async function checkPayStatus(silent) {
+    if (!payOrderId || payChecking) return;
+    payChecking = true;
+    const id = payOrderId;
+    try {
+      const data = await api('/api/pay/status?id=' + encodeURIComponent(id), { auth: true });
+      if (payOrderId !== id) return;
+      if (data.paid) {
+        await handlePaySuccess();
+      } else if (!silent) {
+        $('#payStatus').textContent = '尚未检测到支付，请在支付宝沙箱 App 中完成付款';
+      }
+    } catch (e) {
+      if (!silent && payOrderId === id) toast(e.message);
+    } finally {
+      payChecking = false;
+    }
+  }
+
+  function startPayPolling() {
+    stopPayPolling();
+    payPollTimer = setInterval(() => { checkPayStatus(true); }, 3000);
+  }
+
+  async function openPayModal(orderId, qrCode, orderObj) {
+    const target = orderObj || orders.find((o) => o.id === orderId);
+    payOrderId = orderId;
+    $('#payOrderId').textContent = orderId;
+    $('#payAmount').textContent = money(target ? target.total : 0);
+    $('#payStatus').textContent = '请使用支付宝沙箱 App 扫码支付，支付成功后会自动确认';
+    $('#payOverlay').classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    const box = $('#payQrBox');
+    if (qrCode) {
+      renderQrCode(qrCode);
+    } else {
+      box.innerHTML = '<div class="mini-empty">正在生成支付宝二维码…</div>';
+      try {
+        const data = await api('/api/pay/qrcode', { method: 'POST', auth: true, body: { id: orderId } });
+        if (payOrderId !== orderId) return;
+        if (data.paid) { await handlePaySuccess(); return; }
+        if (data.qrCode) renderQrCode(data.qrCode);
+        else throw new Error('未获取到支付宝支付二维码');
+      } catch (e) {
+        box.innerHTML = '<div class="mini-empty">' + esc(e.message || '二维码生成失败') + '</div>';
+      }
+    }
+    startPayPolling();
   }
 
   /* ---------------------- 身份信息 / 账户余额 ---------------------- */
@@ -1063,7 +1188,19 @@
     $('#checkoutAddresses').addEventListener('click', (e) => {
       if (e.target.closest('#checkoutAddAddr')) openAddresses('checkout', true);
     });
+    $('#checkoutPayMethods').addEventListener('change', (e) => {
+      const radio = e.target.closest('input[name="checkoutPay"]');
+      if (!radio) return;
+      checkoutPayMethod = radio.value === 'alipay' ? 'alipay' : 'balance';
+      $$('#checkoutPayMethods .pay-method-option').forEach((el) => el.classList.toggle('active', el.dataset.pay === checkoutPayMethod));
+    });
     $('#submitOrderBtn').addEventListener('click', submitOrder);
+
+    /* 支付宝扫码支付弹窗 */
+    $('#payClose').addEventListener('click', closePayModal);
+    $('#payCloseBtn').addEventListener('click', closePayModal);
+    $('#payOverlay').addEventListener('click', (e) => { if (e.target === $('#payOverlay')) closePayModal(); });
+    $('#payRefreshBtn').addEventListener('click', () => checkPayStatus(false));
 
     /* 收货地址管理 */
     $('#addressClose').addEventListener('click', closeAddresses);
