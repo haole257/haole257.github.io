@@ -281,3 +281,8 @@ html.dark body{background:#060312}
   .nav-links a{padding:6px 4px;font-size:.64em}
   .nav-logo{font-size:.9em;letter-spacing:0}
 }
+/* 音乐停止按钮与自动播放提示 */
+.mp-btn.mp-stop{color:#fb7185}
+.mp-btn.mp-stop:hover{color:#fff;background:rgba(251,113,133,0.25)}
+.mp-hint{display:none;font-size:.68em;color:#fbbf24;text-align:center;margin-top:2px;animation:mpHintPulse 1.4s ease-in-out infinite}
+@keyframes mpHintPulse{0%,100%{opacity:.55}50%{opacity:1}}

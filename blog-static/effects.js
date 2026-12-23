@@ -302,24 +302,31 @@
       '  <div class="mp-bar" id="mpBar"><div class="mp-fill" id="mpFill"></div></div>' +
       '  <div class="mp-time"><span id="mpCur">0:00</span><span id="mpDur">0:00</span></div>' +
       '  <div class="mp-ctrl">' +
-      '    <button class="mp-btn mp-side" id="mpBack" title="重新播放">⏮</button>' +
+      '    <button class="mp-btn mp-side" id="mpBack" title="从头播放">⏮</button>' +
       '    <button class="mp-btn mp-main" id="mpPlay" title="播放/暂停">▶</button>' +
-      '    <button class="mp-btn mp-side" id="mpLoop" title="单曲循环">🔁</button>' +
+      '    <button class="mp-btn mp-stop" id="mpStop" title="停止播放">⏹</button>' +
       '  </div>' +
+      '  <div class="mp-hint" id="mpHint">点击页面任意位置开始播放</div>' +
       '  <div class="mp-vol"><span>🔊</span><input id="mpVol" type="range" min="0" max="1" step="0.01" value="0.7"></div>' +
       '</div>' +
-      '<audio id="bgm" src="audio/wonderful-u.mp3" preload="metadata" loop></audio>';
+      '<audio id="bgm" src="audio/wonderful-u.mp3" preload="auto" loop></audio>';
 
     var audio = document.getElementById('bgm');
     var playBtn = document.getElementById('mpPlay');
+    var stopBtn = document.getElementById('mpStop');
     var fill = document.getElementById('mpFill');
     var bar = document.getElementById('mpBar');
     var curEl = document.getElementById('mpCur');
     var durEl = document.getElementById('mpDur');
     var vol = document.getElementById('mpVol');
     var disc = document.getElementById('mpDisc');
-    var loopBtn = document.getElementById('mpLoop');
     var backBtn = document.getElementById('mpBack');
+    var hint = document.getElementById('mpHint');
+
+    var STOP_KEY = 'sdjz_bgm_stopped';
+    var manualStopped = false;
+    try { manualStopped = sessionStorage.getItem(STOP_KEY) === '1'; } catch (e) {}
+    var pendingAuto = false;
 
     function fmt(t) {
       if (!isFinite(t) || t < 0) t = 0;
@@ -331,25 +338,88 @@
       playBtn.textContent = playing ? '⏸' : '▶';
       if (disc) disc.classList.toggle('spinning', playing);
       if (toggle) toggle.classList.toggle('playing', playing);
+      if (hint) hint.style.display = (pendingAuto && audio.paused && !manualStopped) ? 'block' : 'none';
     }
+    function clearStopFlag() {
+      manualStopped = false;
+      try { sessionStorage.removeItem(STOP_KEY); } catch (e) {}
+    }
+    function setStopFlag() {
+      manualStopped = true;
+      try { sessionStorage.setItem(STOP_KEY, '1'); } catch (e) {}
+    }
+
+    function armGestureStart() {
+      var events = ['pointerdown', 'click', 'touchstart', 'keydown'];
+      function onGesture() {
+        if (manualStopped) { disarm(); return; }
+        if (!audio.paused) { disarm(); return; }
+        pendingAuto = false;
+        var p = audio.play();
+        if (p && p.catch) {
+          p.catch(function () { pendingAuto = true; setPlayingUI(); });
+        } else {
+          disarm();
+        }
+        setPlayingUI();
+      }
+      function disarm() {
+        events.forEach(function (ev) { document.removeEventListener(ev, onGesture, true); });
+      }
+      events.forEach(function (ev) { document.addEventListener(ev, onGesture, true); });
+    }
+
+    function tryAutoPlay() {
+      if (manualStopped) return;
+      pendingAuto = false;
+      var p = audio.play();
+      if (p && p.catch) {
+        p.catch(function () {
+          if (manualStopped) return;
+          pendingAuto = true;
+          setPlayingUI();
+          armGestureStart();
+        });
+      }
+    }
+
     audio.volume = 0.7;
+    audio.loop = true;
     audio.addEventListener('loadedmetadata', function () { durEl.textContent = fmt(audio.duration); });
     audio.addEventListener('timeupdate', function () {
       if (audio.duration) fill.style.width = ((audio.currentTime / audio.duration) * 100).toFixed(2) + '%';
       curEl.textContent = fmt(audio.currentTime);
     });
-    audio.addEventListener('play', setPlayingUI);
+    audio.addEventListener('play', function () { pendingAuto = false; setPlayingUI(); });
     audio.addEventListener('pause', setPlayingUI);
     audio.addEventListener('ended', setPlayingUI);
     audio.addEventListener('error', function () { durEl.textContent = '加载失败'; });
+
     playBtn.addEventListener('click', function () {
-      if (audio.paused) audio.play().catch(function () {}); else audio.pause();
+      if (audio.paused) {
+        clearStopFlag();
+        pendingAuto = false;
+        var p = audio.play();
+        if (p && p.catch) p.catch(function () { pendingAuto = true; setPlayingUI(); });
+      } else {
+        audio.pause();
+      }
     });
-    backBtn.addEventListener('click', function () { audio.currentTime = 0; audio.play().catch(function () {}); });
-    loopBtn.addEventListener('click', function () {
-      audio.loop = !audio.loop;
-      loopBtn.classList.toggle('off', !audio.loop);
-      loopBtn.title = audio.loop ? '单曲循环：开' : '单曲循环：关';
+    stopBtn.addEventListener('click', function () {
+      setStopFlag();
+      pendingAuto = false;
+      audio.pause();
+      audio.currentTime = 0;
+      fill.style.width = '0%';
+      curEl.textContent = '0:00';
+      setPlayingUI();
+    });
+    backBtn.addEventListener('click', function () {
+      clearStopFlag();
+      audio.currentTime = 0;
+      pendingAuto = false;
+      var p = audio.play();
+      if (p && p.catch) p.catch(function () { pendingAuto = true; setPlayingUI(); });
     });
     vol.addEventListener('input', function () { audio.volume = parseFloat(vol.value); });
     bar.addEventListener('click', function (e) {
@@ -358,21 +428,30 @@
       audio.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * audio.duration;
     });
 
-    // 覆盖模板原 toggleMusic：打开面板时自动播放
+    // 覆盖模板原 toggleMusic：只负责开合面板，不会暂停音乐
     window.toggleMusic = function () {
       var open = !panel.classList.contains('open');
       panel.classList.toggle('open', open);
-      if (open) {
-        if (audio.paused) audio.play().catch(function () {});
+      if (open && !manualStopped && audio.paused) {
+        pendingAuto = false;
+        var p = audio.play();
+        if (p && p.catch) p.catch(function () {
+          if (manualStopped) return;
+          pendingAuto = true;
+          setPlayingUI();
+          armGestureStart();
+        });
       }
       setPlayingUI();
     };
     if (toggle) {
       toggle.onclick = function (e) { e.preventDefault(); window.toggleMusic(); };
     }
-    setPlayingUI();
-  }
 
+    setPlayingUI();
+    // 一进页面就尝试自动播放；若被浏览器拦截，用户第一次点击/触摸/按键任意位置立即开播
+    if (!manualStopped) tryAutoPlay();
+  }
   function boot() {
     try { initLines(); } catch (e) { console.error('initLines', e); }
     try { initSnow(); } catch (e) { console.error('initSnow', e); }
