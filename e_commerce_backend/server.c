@@ -108,6 +108,8 @@ static const Product *find_product(const char *id) {
 #define PHONE_LEN 32
 #define ITEMS_LEN 512
 #define TOKEN_LEN 64
+#define UID_LEN 24
+#define IDNO_LEN 24
 
 #define MAX_ADDRS  256
 #define MAX_ORDERS 512
@@ -118,7 +120,7 @@ static const Product *find_product(const char *id) {
 #define ORDER_TIME_LEN 32
 #define ORDER_STATUS_LEN 16
 
-typedef struct { char account[ACC_LEN]; char hash[HASH_LEN]; char name[NAME_LEN]; char phone[PHONE_LEN]; } User;
+typedef struct { char account[ACC_LEN]; char hash[HASH_LEN]; char name[NAME_LEN]; char phone[PHONE_LEN]; char uid[UID_LEN]; long long balance; char id_no[IDNO_LEN]; } User;
 typedef struct { char account[ACC_LEN]; char items[ITEMS_LEN]; } Cart;
 typedef struct { char token[TOKEN_LEN]; char account[ACC_LEN]; time_t exp; } Token;
 typedef struct {
@@ -212,39 +214,56 @@ static void ensure_data_dir(void) {
 #endif
 }
 
+static unsigned g_uid_seq = 0;
+
+static void gen_uid(char *out, size_t cap) {
+    snprintf(out, cap, "2088%06u%05u", (unsigned)(time(NULL) % 1000000), (unsigned)((rand() + (int)g_uid_seq++) % 100000));
+}
+
 static void save_users(void) {
     FILE *f = fopen("data/users.txt", "w");
     int i;
     if (!f) return;
     for (i = 0; i < g_user_count; i++) {
-        fprintf(f, "%s|%s|%s|%s\n", g_users[i].account, g_users[i].hash, g_users[i].name, g_users[i].phone);
+        fprintf(f, "%s|%s|%s|%s|%s|%lld|%s\n", g_users[i].account, g_users[i].hash, g_users[i].name,
+                g_users[i].phone, g_users[i].uid, g_users[i].balance, g_users[i].id_no);
     }
     fclose(f);
 }
 
 static void load_users(void) {
     FILE *f;
-    char line[512];
+    char line[1024];
     ensure_data_dir();
     f = fopen("data/users.txt", "r");
     if (f) {
         while (fgets(line, sizeof line, f) && g_user_count < MAX_USERS) {
-            char a[ACC_LEN] = {0}, h[HASH_LEN] = {0}, n[NAME_LEN] = {0}, p[PHONE_LEN] = {0};
-            char *p1, *p2, *p3, *nl;
+            char *parts[7] = {0};
+            int nparts = 0;
+            char *nl, *cur;
+            User *u = &g_users[g_user_count];
             nl = strchr(line, '\n'); if (nl) *nl = 0;
-            p1 = strchr(line, '|'); if (!p1) continue;
-            *p1++ = 0;
-            p2 = strchr(p1, '|'); if (!p2) continue;
-            *p2++ = 0;
-            p3 = strchr(p2, '|'); if (p3) *p3++ = 0;
-            strncpy(a, line, ACC_LEN - 1);
-            strncpy(h, p1, HASH_LEN - 1);
-            strncpy(n, p2, NAME_LEN - 1);
-            if (p3) strncpy(p, p3, PHONE_LEN - 1);
-            strncpy(g_users[g_user_count].account, a, ACC_LEN - 1);
-            strncpy(g_users[g_user_count].hash, h, HASH_LEN - 1);
-            strncpy(g_users[g_user_count].name, n, NAME_LEN - 1);
-            strncpy(g_users[g_user_count].phone, p, PHONE_LEN - 1);
+            nl = strchr(line, '\r'); if (nl) *nl = 0;
+            cur = line;
+            parts[nparts++] = cur;
+            while (nparts < 7) {
+                char *sep = strchr(cur, '|');
+                if (!sep) break;
+                *sep = 0;
+                cur = sep + 1;
+                parts[nparts++] = cur;
+            }
+            if (nparts < 4) continue;
+            memset(u, 0, sizeof *u);
+            strncpy(u->account, parts[0], ACC_LEN - 1);
+            strncpy(u->hash, parts[1], HASH_LEN - 1);
+            strncpy(u->name, parts[2], NAME_LEN - 1);
+            strncpy(u->phone, parts[3], PHONE_LEN - 1);
+            if (nparts >= 5) strncpy(u->uid, parts[4], UID_LEN - 1);
+            if (nparts >= 6) u->balance = atoll(parts[5]);
+            if (nparts >= 7) strncpy(u->id_no, parts[6], IDNO_LEN - 1);
+            if (!u->uid[0]) gen_uid(u->uid, sizeof u->uid);
+            if (nparts < 6 && strcmp(u->account, "demo") == 0) u->balance = 888800;
             g_user_count++;
         }
         fclose(f);
@@ -255,8 +274,10 @@ static void load_users(void) {
         hash_to_str("123456", u->hash, sizeof u->hash);
         strcpy(u->name, "体验用户");
         strcpy(u->phone, "13800000000");
-        save_users();
+        u->balance = 888800;
+        gen_uid(u->uid, sizeof u->uid);
     }
+    save_users();
 }
 
 static void save_carts(void) {
@@ -817,17 +838,25 @@ static void output_orders(sock_t s, const char *account) {
 }
 
 static void output_user(const User *u, char *out, size_t cap) {
-    char name[256], phone[64], acc[128];
+    char name[256], phone[64], acc[128], uid[64], idno[64];
+    long long yuan = u->balance / 100;
+    long long cent = u->balance % 100;
+    if (cent < 0) cent = -cent;
     json_escape(u->name, name, sizeof name);
     json_escape(u->phone, phone, sizeof phone);
     json_escape(u->account, acc, sizeof acc);
-    snprintf(out, cap, "{\"account\":\"%s\",\"name\":\"%s\",\"phone\":\"%s\"}", acc, name, phone);
+    json_escape(u->uid, uid, sizeof uid);
+    json_escape(u->id_no, idno, sizeof idno);
+    snprintf(out, cap,
+        "{\"account\":\"%s\",\"name\":\"%s\",\"phone\":\"%s\",\"uid\":\"%s\","
+        "\"balance\":%lld.%02lld,\"balanceCents\":%lld,\"idType\":\"IDENTITY_CARD\",\"idNo\":\"%s\"}",
+        acc, name, phone, uid, yuan, cent, u->balance, idno);
 }
 
 static void output_auth_ok(sock_t s, const User *u) {
     char token[TOKEN_LEN];
-    char user_json[512];
-    char out[1024];
+    char user_json[768];
+    char out[1280];
     new_token(u->account, token, sizeof token);
     output_user(u, user_json, sizeof user_json);
     snprintf(out, sizeof out, "{\"token\":\"%s\",\"user\":%s}", token, user_json);
@@ -932,6 +961,8 @@ static void handle_client(sock_t s) {
         if (strlen(account) == 11 && strspn(account, "0123456789") == 11) {
             strncpy(u->phone, account, PHONE_LEN - 1);
         }
+        u->balance = 10000; /* 新人礼金 ¥100.00 */
+        gen_uid(u->uid, sizeof u->uid);
         save_users();
         output_auth_ok(s, u);
         return;
@@ -966,8 +997,79 @@ static void handle_client(sock_t s) {
         if (!t) { respond_json(s, 401, "Unauthorized", "{\"error\":\"not logged in\"}"); return; }
         User *u = find_user(t->account);
         if (!u) { respond_json(s, 401, "Unauthorized", "{\"error\":\"not logged in\"}"); return; }
-        char out[512];
-        char user_json[384];
+        char out[1024];
+        char user_json[768];
+        output_user(u, user_json, sizeof user_json);
+        snprintf(out, sizeof out, "{\"user\":%s}", user_json);
+        respond_json(s, 200, "OK", out);
+        return;
+    }
+
+    if (strcmp(req.path, "/api/account/profile") == 0 && strcmp(req.method, "POST") == 0) {
+        Token *t = find_token(req.auth);
+        User *u;
+        char name[NAME_LEN] = {0}, phone[PHONE_LEN] = {0}, id_no[IDNO_LEN] = {0};
+        char out[1024], user_json[768];
+        if (!t) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
+        u = find_user(t->account);
+        if (!u) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
+        if (!json_get_string(req.body, "name", name, sizeof name) || !json_get_string(req.body, "phone", phone, sizeof phone)) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"请填写用户名称和手机号\"}");
+            return;
+        }
+        json_get_string(req.body, "idNo", id_no, sizeof id_no);
+        if (!name[0] || strlen(name) > 20) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"用户名称请控制在 1~20 个字符\"}");
+            return;
+        }
+        if (phone[0] && (strlen(phone) < 6 || strlen(phone) > 15 || strspn(phone, "0123456789+- ") != strlen(phone))) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"手机号格式不正确\"}");
+            return;
+        }
+        if (id_no[0]) {
+            size_t len = strlen(id_no), i;
+            int ok = (len == 15 || len == 18);
+            for (i = 0; ok && i < len; i++) {
+                char ch = id_no[i];
+                if (!isdigit((unsigned char)ch) && !(i == len - 1 && (ch == 'X' || ch == 'x'))) ok = 0;
+            }
+            if (!ok) {
+                respond_json(s, 400, "Bad Request", "{\"error\":\"请输入正确的 15 位或 18 位居民身份证号码\"}");
+                return;
+            }
+        }
+        clean_field(name); clean_field(phone); clean_field(id_no);
+        strncpy(u->name, name, NAME_LEN - 1); u->name[NAME_LEN - 1] = 0;
+        strncpy(u->phone, phone, PHONE_LEN - 1); u->phone[PHONE_LEN - 1] = 0;
+        strncpy(u->id_no, id_no, IDNO_LEN - 1); u->id_no[IDNO_LEN - 1] = 0;
+        save_users();
+        output_user(u, user_json, sizeof user_json);
+        snprintf(out, sizeof out, "{\"user\":%s}", user_json);
+        respond_json(s, 200, "OK", out);
+        return;
+    }
+
+    if ((strcmp(req.path, "/api/wallet/recharge") == 0 || strcmp(req.path, "/api/wallet/withdraw") == 0) &&
+        strcmp(req.method, "POST") == 0) {
+        Token *t = find_token(req.auth);
+        User *u;
+        int amount_cents = 0;
+        int is_withdraw;
+        char out[1024], user_json[768];
+        if (!t) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
+        u = find_user(t->account);
+        if (!u) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
+        if (!json_get_int(req.body, "amountCents", &amount_cents) || amount_cents <= 0 || amount_cents > 100000000) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"请输入有效的金额（单笔 0.01 ~ 1,000,000 元）\"}");
+            return;
+        }
+        is_withdraw = (strcmp(req.path, "/api/wallet/withdraw") == 0);
+        if (is_withdraw && u->balance < (long long)amount_cents) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"账户余额不足\"}");
+            return;
+        }
+        if (is_withdraw) u->balance -= amount_cents; else u->balance += amount_cents;
+        save_users();
         output_user(u, user_json, sizeof user_json);
         snprintf(out, sizeof out, "{\"user\":%s}", user_json);
         respond_json(s, 200, "OK", out);

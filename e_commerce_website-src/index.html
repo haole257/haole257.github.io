@@ -54,6 +54,7 @@
           </button>
           <div class="user-dropdown" id="userDropdown">
             <div class="dropdown-head"><strong id="dropdownName">欢迎回来</strong><span id="dropdownPhone">—</span></div>
+            <button data-action="account">身份信息</button>
             <button data-action="orders">我的订单</button>
             <button data-action="addresses">收货地址</button>
             <button data-action="coupons">我的优惠券</button>
@@ -358,6 +359,15 @@
       <button class="modal-close" id="ordersClose" aria-label="关闭">&times;</button>
       <h2 class="panel-title">我的订单</h2>
       <div class="orders-scroll" id="ordersList"></div>
+    </div>
+  </div>
+
+  <!-- 身份信息弹窗 -->
+  <div class="modal-overlay hidden" id="accountOverlay">
+    <div class="panel-modal account-modal" role="dialog" aria-modal="true" aria-label="身份信息">
+      <button class="modal-close" id="accountClose" aria-label="关闭">&times;</button>
+      <h2 class="panel-title">身份信息</h2>
+      <div class="account-scroll" id="accountBody"></div>
     </div>
   </div>
 

@@ -17,6 +17,8 @@
   let cart = { items: [], total: 0, count: 0 };
   let addresses = [];
   let orders = [];
+  let accountInfo = null;
+  let accountPanel = 'view'; // 'view' | 'edit' | 'recharge' | 'withdraw'
   let currentCategory = 'all';
   let currentQuery = '';
 
@@ -101,6 +103,10 @@
     cart = { items: [], total: 0, count: 0 };
     addresses = [];
     orders = [];
+    accountInfo = null;
+    accountPanel = 'view';
+    const accOverlay = $('#accountOverlay');
+    if (accOverlay) accOverlay.classList.add('hidden');
     updateAuthUI();
     updateCartBadge();
     renderCart();
@@ -701,6 +707,180 @@
     } catch (e) { toast(e.message); }
   }
 
+  /* ---------------------- 身份信息 / 账户余额 ---------------------- */
+  function formatAmount(n) {
+    return Number(n || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function maskIdNo(no) {
+    const s = String(no || '');
+    if (!s) return '';
+    if (s.length <= 8) return s.slice(0, 2) + '****';
+    return s.slice(0, 4) + new Array(s.length - 7).join('*') + s.slice(-4);
+  }
+
+  async function fetchAccount() {
+    const data = await api('/api/auth/me', { auth: true });
+    accountInfo = data.user || null;
+    if (accountInfo) localWrite(SESSION_KEY, accountInfo);
+    updateAuthUI();
+    return accountInfo;
+  }
+
+  function openAccount() {
+    accountPanel = 'view';
+    $('#accountOverlay').classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    $('#accountBody').innerHTML = '<div class="mini-empty">正在加载身份信息…</div>';
+    fetchAccount().then(() => renderAccount()).catch((e) => {
+      $('#accountBody').innerHTML = `<div class="mini-empty">${esc(e.message || '加载失败')}</div>`;
+    });
+  }
+
+  function closeAccount() {
+    $('#accountOverlay').classList.add('hidden');
+    accountPanel = 'view';
+    syncBodyOverflow();
+  }
+
+  function editFormHtml() {
+    const a = accountInfo || {};
+    return `
+      <form class="account-form" id="accountEditForm" autocomplete="off">
+        <div class="form-row">
+          <label class="field"><span>用户名称</span><input id="accEditName" maxlength="20" value="${esc(a.name || '')}" placeholder="请输入用户名称" required></label>
+          <label class="field"><span>手机号</span><input id="accEditPhone" maxlength="15" value="${esc(a.phone || '')}" placeholder="11 位手机号"></label>
+        </div>
+        <label class="field"><span>证件类型</span><input value="IDENTITY_CARD（居民身份证）" disabled></label>
+        <label class="field"><span>证件号码</span><input id="accEditIdNo" maxlength="18" value="${esc(a.idNo || '')}" placeholder="18 位居民身份证号码"></label>
+        <p class="form-error hidden" id="accEditError"></p>
+        <div class="form-actions">
+          <button type="button" class="btn btn-ghost" data-account-act="cancel">取消</button>
+          <button type="submit" class="btn btn-primary">保存资料</button>
+        </div>
+      </form>`;
+  }
+
+  function walletFormHtml() {
+    const isRecharge = accountPanel === 'recharge';
+    const maxYuan = isRecharge ? '1000000' : String((accountInfo.balanceCents || 0) / 100);
+    return `
+      <form class="wallet-form" id="walletForm" autocomplete="off">
+        <div class="wallet-presets">
+          ${[100, 500, 1000, 5000].map((v) => `<button type="button" class="wallet-chip" data-wallet-amount="${v}">¥${v}</button>`).join('')}
+        </div>
+        <label class="field"><span>${isRecharge ? '充值金额（元）' : '提现金额（元）'}</span>
+          <input id="walletAmount" type="number" min="0.01" step="0.01" max="${maxYuan}" placeholder="请输入金额，如 100" required>
+        </label>
+        <p class="form-error hidden" id="walletError"></p>
+        <div class="form-actions">
+          <button type="button" class="btn btn-ghost" data-account-act="cancel">取消</button>
+          <button type="submit" class="btn btn-primary">${isRecharge ? '确认充值' : '确认提现'}</button>
+        </div>
+      </form>`;
+  }
+
+  function renderAccount() {
+    const a = accountInfo;
+    const box = $('#accountBody');
+    if (!a) return;
+    if (accountPanel === 'edit') {
+      box.innerHTML = editFormHtml();
+      setTimeout(() => { const el = $('#accEditName'); if (el) el.focus(); }, 60);
+      return;
+    }
+    const initial = (a.name || a.account || 'G').slice(0, 1).toUpperCase();
+    const hasId = !!(a.idNo && a.idNo.length);
+    box.innerHTML = `
+      <div class="account-hero">
+        <span class="account-avatar">${esc(initial)}</span>
+        <div class="account-hero-info">
+          <strong>${esc(a.name || a.account)} <em class="account-badge ${hasId ? 'verified' : ''}">${hasId ? '已实名' : '未实名'}</em></strong>
+          <span>账号 ${esc(a.account)} · UID ${esc(a.uid || '—')}</span>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" data-account-act="edit">编辑身份资料</button>
+      </div>
+      <div class="account-section">
+        <h3>账户信息</h3>
+        <div class="account-rows">
+          <div class="account-row"><span>登录账号</span><b>${esc(a.account)}</b></div>
+          <div class="account-row"><span>用户UID</span><b>${esc(a.uid || '—')}</b></div>
+          <div class="account-row"><span>用户名称</span><b>${esc(a.name || '—')}</b></div>
+          <div class="account-row"><span>手机号</span><b>${esc(a.phone || '未绑定')}</b></div>
+        </div>
+      </div>
+      <div class="account-section">
+        <h3>身份信息</h3>
+        <div class="account-rows">
+          <div class="account-row"><span>证件类型</span><b>IDENTITY_CARD（居民身份证）</b></div>
+          <div class="account-row"><span>证件号码</span><b>${hasId ? esc(maskIdNo(a.idNo)) : '未填写'}</b></div>
+        </div>
+      </div>
+      <div class="account-section balance-section">
+        <h3>账户余额</h3>
+        <div class="balance-row">
+          <div class="balance-amount"><small>¥</small>${formatAmount(a.balance)}</div>
+          <div class="balance-actions">
+            <button type="button" class="link-btn" data-account-act="recharge">充值</button>
+            <button type="button" class="link-btn" data-account-act="withdraw">提现</button>
+          </div>
+        </div>
+        ${(accountPanel === 'recharge' || accountPanel === 'withdraw') ? walletFormHtml() : ''}
+        <p class="balance-note">演示环境虚拟余额，充值 / 提现不会产生真实资金交易。新用户注册赠送 ¥100 新人礼金。</p>
+      </div>`;
+    if (accountPanel === 'recharge' || accountPanel === 'withdraw') {
+      setTimeout(() => { const el = $('#walletAmount'); if (el) el.focus(); }, 60);
+    }
+  }
+
+  async function submitAccountEdit(e) {
+    e.preventDefault();
+    const err = $('#accEditError');
+    const name = $('#accEditName').value.trim();
+    const phone = $('#accEditPhone').value.trim();
+    const idNo = $('#accEditIdNo').value.trim();
+    if (!name) { err.textContent = '请填写用户名称'; err.classList.remove('hidden'); return; }
+    if (phone && !/^[\d+\-\s]{6,}$/.test(phone)) { err.textContent = '请填写正确的手机号'; err.classList.remove('hidden'); return; }
+    if (idNo && !/^(\d{15}|\d{17}[\dXx])$/.test(idNo)) { err.textContent = '请输入正确的 15 位或 18 位居民身份证号码'; err.classList.remove('hidden'); return; }
+    try {
+      const data = await api('/api/account/profile', { method: 'POST', auth: true, body: { name: name, phone: phone, idNo: idNo } });
+      accountInfo = data.user || accountInfo;
+      localWrite(SESSION_KEY, accountInfo);
+      updateAuthUI();
+      accountPanel = 'view';
+      renderAccount();
+      toast('身份资料已保存');
+    } catch (error) {
+      err.textContent = error.message || '保存失败';
+      err.classList.remove('hidden');
+    }
+  }
+
+  async function submitWallet(e) {
+    e.preventDefault();
+    const isRecharge = accountPanel === 'recharge';
+    const err = $('#walletError');
+    const raw = $('#walletAmount').value.trim();
+    const yuan = Number(raw);
+    if (!raw || !isFinite(yuan) || yuan <= 0) { err.textContent = '请输入大于 0 的金额'; err.classList.remove('hidden'); return; }
+    const cents = Math.round(yuan * 100);
+    if (cents < 1 || cents > 100000000) { err.textContent = '单笔金额需在 0.01 ~ 1,000,000 元之间'; err.classList.remove('hidden'); return; }
+    if (!isRecharge && cents > (accountInfo.balanceCents || 0)) { err.textContent = '提现金额不能超过账户余额'; err.classList.remove('hidden'); return; }
+    try {
+      const data = await api(isRecharge ? '/api/wallet/recharge' : '/api/wallet/withdraw', { method: 'POST', auth: true, body: { amountCents: cents } });
+      accountInfo = data.user || accountInfo;
+      localWrite(SESSION_KEY, accountInfo);
+      updateAuthUI();
+      accountPanel = 'view';
+      renderAccount();
+      const amt = '¥' + formatAmount(cents / 100);
+      toast(isRecharge ? ('充值成功，到账 ' + amt) : ('提现成功，已转出 ' + amt));
+    } catch (error) {
+      err.textContent = error.message || '操作失败';
+      err.classList.remove('hidden');
+    }
+  }
+
   /* ---------------------- 登录 / 注册（后端） ---------------------- */
   let authMode = 'login';
 
@@ -888,6 +1068,29 @@
       addressAction(btn.dataset.addrAct, btn.dataset.id);
     });
 
+    /* 身份信息 / 账户余额 */
+    $('#accountClose').addEventListener('click', closeAccount);
+    $('#accountOverlay').addEventListener('click', (e) => { if (e.target === $('#accountOverlay')) closeAccount(); });
+    $('#accountBody').addEventListener('click', (e) => {
+      const chip = e.target.closest('.wallet-chip');
+      if (chip) {
+        const input = $('#walletAmount');
+        if (input) input.value = chip.dataset.walletAmount;
+        $$('#accountBody .wallet-chip').forEach((b) => b.classList.toggle('active', b === chip));
+        return;
+      }
+      const btn = e.target.closest('[data-account-act]');
+      if (!btn) return;
+      const act = btn.dataset.accountAct;
+      if (act === 'edit') { accountPanel = 'edit'; renderAccount(); }
+      else if (act === 'recharge' || act === 'withdraw') { accountPanel = act; renderAccount(); }
+      else { accountPanel = 'view'; renderAccount(); }
+    });
+    $('#accountBody').addEventListener('submit', (e) => {
+      if (e.target.id === 'accountEditForm') submitAccountEdit(e);
+      else if (e.target.id === 'walletForm') submitWallet(e);
+    });
+
     /* 我的订单 */
     $('#ordersClose').addEventListener('click', closeOrders);
     $('#ordersOverlay').addEventListener('click', (e) => { if (e.target === $('#ordersOverlay')) closeOrders(); });
@@ -923,6 +1126,8 @@
         toast('已退出登录');
       } else if (action === 'coupons') {
         toast('已领取 ' + localRead(COUPON_KEY, []).length + ' 张优惠券');
+      } else if (action === 'account') {
+        openAccount();
       } else if (action === 'orders') {
         openOrders();
       } else if (action === 'addresses') {
@@ -952,7 +1157,7 @@
       if (e.key !== 'Escape') return;
       if (!$('#addressOverlay').classList.contains('hidden') &&
           !$('#addressForm').classList.contains('hidden')) { closeAddressForm(); return; }
-      closeAddresses(); closeOrders(); closeCheckout(); closeDetail(); closeAuth(); closeDrawer();
+      closeAddresses(); closeOrders(); closeAccount(); closeCheckout(); closeDetail(); closeAuth(); closeDrawer();
       $('#userMenu').classList.remove('open');
     });
   }

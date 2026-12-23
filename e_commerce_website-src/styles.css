@@ -511,7 +511,41 @@ img { display: block; max-width: 100%; }
 .order-total strong { color: var(--price); font-size: 16px; }
 .order-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
 
+/* 身份信息 / 账户余额 */
+.account-modal { width: min(560px, 100%); }
+.account-scroll { padding: 4px 26px 26px; overflow-y: auto; }
+.account-hero { display: flex; align-items: center; gap: 14px; padding: 16px; border-radius: 16px; background: linear-gradient(135deg, #eef4ff, #f7faff); border: 1px solid #dce8ff; margin-bottom: 16px; }
+.account-avatar { width: 52px; height: 52px; border-radius: 50%; background: var(--primary); color: #fff; font-size: 20px; font-weight: 700; display: grid; place-items: center; flex-shrink: 0; }
+.account-hero-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.account-hero-info strong { font-size: 16px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.account-hero-info span { font-size: 12px; color: var(--muted); word-break: break-all; }
+.account-badge { font-style: normal; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 5px; background: #e5e7eb; color: #6b7280; }
+.account-badge.verified { background: #ecfdf5; color: #059669; }
+.account-section { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin-bottom: 12px; }
+.account-section h3 { margin: 0 0 10px; font-size: 13px; color: #374151; font-weight: 700; }
+.account-rows { display: flex; flex-direction: column; }
+.account-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px dashed var(--line); font-size: 13px; }
+.account-row:first-child { border-top: 0; padding-top: 0; }
+.account-row span { color: var(--muted); flex-shrink: 0; }
+.account-row b { font-weight: 500; color: #111827; text-align: right; word-break: break-all; }
+.balance-section { border-color: #dce8ff; background: #f8fbff; }
+.balance-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.balance-amount { font-size: 28px; font-weight: 800; color: var(--price); letter-spacing: -.5px; }
+.balance-amount small { font-size: 15px; margin-right: 3px; font-weight: 700; }
+.balance-actions { display: flex; gap: 6px; }
+.balance-actions .link-btn { font-size: 13px; padding: 4px 10px; border-radius: 8px; background: #fff; border: 1px solid #cbd9f7; }
+.balance-actions .link-btn:hover { background: var(--primary); border-color: var(--primary); color: #fff; }
+.balance-note { margin: 10px 0 0; font-size: 11px; color: var(--muted); line-height: 1.6; }
+.wallet-form, .account-form { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #cddcf8; }
+.wallet-form { border-top: 0; padding-top: 0; }
+.wallet-presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.wallet-chip { padding: 6px 14px; border-radius: 999px; border: 1px solid #cbd9f7; background: #fff; color: #374151; font-size: 12px; font-weight: 600; transition: .2s; }
+.wallet-chip:hover, .wallet-chip.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }
+.account-scroll .field { margin-bottom: 10px; }
+.account-scroll .field input:disabled { background: #f3f4f6; color: #6b7280; }
+
 @media (max-width: 700px) {
+  .account-scroll { padding-left: 20px; padding-right: 20px; }
   .detail-grid { grid-template-columns: 1fr; overflow-y: auto; }
   .detail-media { min-height: 220px; max-height: 240px; }
   .detail-info { padding: 20px 20px 22px; max-height: none; overflow: visible; }
