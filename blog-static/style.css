@@ -286,3 +286,19 @@ html.dark body{background:#060312}
 .mp-btn.mp-stop:hover{color:#fff;background:rgba(251,113,133,0.25)}
 .mp-hint{display:none;font-size:.68em;color:#fbbf24;text-align:center;margin-top:2px;animation:mpHintPulse 1.4s ease-in-out infinite}
 @keyframes mpHintPulse{0%,100%{opacity:.55}50%{opacity:1}}
+/* 左下角大肥鱼形象（预留左侧栏，不遮挡正文） */
+.fish-dock{position:fixed;left:14px;bottom:10px;width:190px;z-index:60;pointer-events:none;user-select:none}
+.fish-stage{position:relative;width:100%;aspect-ratio:1197/1850;cursor:pointer;pointer-events:auto;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.fish-stage canvas{width:100%;height:100%;display:block;opacity:0;transition:opacity .6s ease}
+.fish-dock.ready .fish-stage canvas{opacity:1}
+.fish-dock.no-webgl .fish-stage{display:none}
+.fish-tip{text-align:center;font-size:.68em;color:var(--text2);font-family:"Space Grotesk",sans-serif;letter-spacing:.08em;opacity:.65;margin-top:2px;pointer-events:none}
+.fish-bubble{position:absolute;left:50%;top:-4px;transform:translate(-50%,6px) scale(.85);transform-origin:50% 100%;max-width:190px;padding:6px 11px;border-radius:12px;background:linear-gradient(180deg,#f8fdff,#e2f2ff);color:#0d2c4a;font-size:12px;line-height:1.45;font-family:"Noto Sans SC","PingFang SC",sans-serif;text-align:center;border:1px solid rgba(255,255,255,.8);box-shadow:0 8px 20px -10px rgba(0,18,46,.7);opacity:0;pointer-events:none;transition:opacity .22s ease,transform .3s cubic-bezier(.2,1.45,.4,1);z-index:3}
+.fish-bubble.show{opacity:1;transform:translate(-50%,0) scale(1)}
+@media(min-width:1100px){
+  body.has-fish{padding-left:228px;padding-right:96px}
+}
+@media(max-width:1099px){
+  body.has-fish{padding-left:0;padding-right:0}
+  .fish-dock{position:relative;left:auto;bottom:auto;width:170px;margin:12px auto 76px;z-index:5}
+}

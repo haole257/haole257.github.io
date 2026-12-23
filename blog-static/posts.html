@@ -50,15 +50,11 @@
     <a href="index.html" data-page="home"><svg class="ico"><use href="#ico-home"/></svg>首頁</a>
     <a href="posts.html" data-page="posts"><svg class="ico"><use href="#ico-article"/></svg>文章</a>
     <a href="chatters.html" data-page="chatters"><svg class="ico"><use href="#ico-chat"/></svg>說說</a>
-    <a href="friends.html" data-page="friends"><svg class="ico"><use href="#ico-people"/></svg>友鏈</a>
     <a href="about.html" data-page="about"><svg class="ico"><use href="#ico-person"/></svg>關於</a>
     <button class="theme-btn" id="themeBtn" title="主題切換"><svg class="ico"><use href="#ico-moon"/></svg></button>
   </div>
 </nav>
 <h1 class="page-title"><svg class="ico"><use href="#ico-article"/></svg>文章列表</h1>
-<button class="pub-article-btn" onclick="openArticleForm()"><svg class="ico"><use href="#ico-send"/></svg>發表文章</button>
-
-<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:28px;justify-content:center" 
 <div class="search-wrap"><svg class="ico search-icon" style="position:absolute;left:18px;top:50%;transform:translateY(-50%);color:var(--text2)"><use href="#ico-search"/></svg><input type="text" id="searchInput" placeholder="搜尋文章..." oninput="doSearch()"><button class="search-clear" id="searchClear" onclick="clearSearch()">✕</button></div>
 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:28px;justify-content:center" id="tagFilter">
   <button class="tag-btn sel" data-tag="all"><svg class="ico"><use href="#ico-star"/></svg>全部</button>
@@ -74,158 +70,38 @@
 </div>
 
 </div>
-<!-- Article modal -->
-<div class="article-modal-overlay" id="articleModal">
-<div class="article-modal">
-<h2><svg class="ico"><use href="#ico-send"/></svg>發表文章</h2>
-<label>標題</label>
-<input type="text" id="artTitle" placeholder="輸入文章標題..." maxlength="100">
-<label>分類</label>
-<select id="artCat">
-<option value="tech">💻 技術</option>
-<option value="life">🌈 生活</option>
-<option value="anime">🎬 動漫</option>
-<option value="design">🎨 設計</option>
-<option value="thought">💭 隨筆</option>
-<option value="travel">✈️ 旅行</option>
-</select>
-<label>封面圖片（可選）</label>
-<div class="cover-upload-wrap">
-  <input type="text" id="artCover" placeholder="輸入圖片網址，或點下方上傳..." maxlength="500">
-  <label class="cover-file-btn" for="artCoverFile">
-    <svg class="ico"><use href="#ico-upload"/></svg> 選擇圖片
-    <input type="file" id="artCoverFile" accept="image/*" style="display:none" onchange="handleCoverUpload(this)">
-  </label>
-  <div class="cover-preview" id="coverPreview" style="display:none">
-    <img id="coverPreviewImg" style="max-width:200px;max-height:120px;border-radius:8px;margin-top:8px">
-    <button class="cover-rm-btn" onclick="removeCover()">✕</button>
-  </div>
-</div>
-<label>摘要</label>
-<textarea id="artExcerpt" placeholder="寫一段簡短摘要..." maxlength="200" style="min-height:80px"></textarea>
-<label>內容</label>
-<textarea id="artContent" placeholder="開始寫作..." maxlength="5000"></textarea>
-<div class="btn-row">
-<button class="btn-cancel" onclick="closeArticleForm()">取消</button>
-<button class="btn-submit" onclick="publishArticle()"><svg class="ico"><use href="#ico-send"/></svg>發表</button>
-</div>
-</div>
-</div>
 <script src="posts-data.js"></script>
 <script src="app.js"></script>
 <script src="effects.js"></script>
+<script src="fish.js"></script>
 <script src="router.js"></script>
 <script>
 document.addEventListener("DOMContentLoaded", function() {
-  var userPosts = (function() { try { return JSON.parse(localStorage.getItem("ff_articles") || "[]"); } catch(e) { return []; } })();
-var _artId = userPosts.length > 0 ? Math.max.apply(null, userPosts.map(function(p){return p.id})) + 1 : 100;
-function saveArticles() { 
-  try { localStorage.setItem("ff_articles", JSON.stringify(userPosts)); } 
-  catch(e) { 
-    if (e.name === "QuotaExceededError" || e.code === 22) {
-      alert("儲存空間不足！請使用較小的封面圖片或刪除一些文章。");
-    }
-  } 
-}
-function allPosts() { return userPosts.concat(builtinPosts); }
-var builtinPosts = (window.STARDUST_POSTS || []);
+  var builtinPosts = (window.STARDUST_POSTS || []);
   var curTag = "all";
-  
-
-var coverDataUrl = "";
-window.handleCoverUpload = function(input) {
-  var file = input.files[0];
-  if (!file) return;
-  if (file.size > 3 * 1024 * 1024) { alert("圖片不能超過 3MB"); return; }
-  var preview = document.getElementById("coverPreview");
-  var previewImg = document.getElementById("coverPreviewImg");
-  preview.style.display = "block";
-  previewImg.src = "";
-  previewImg.style.opacity = "0.5";
-  
-  // Compress and convert to base64
-  var canvas = document.createElement("canvas");
-  var ctx = canvas.getContext("2d");
-  var img = new Image();
-  var reader = new FileReader();
-  reader.onload = function(e) {
-    img.onload = function() {
-      var maxW = 600, maxH = 400;
-      var w = img.width, h = img.height;
-      if (w > maxW) { h = h * maxW / w; w = maxW; }
-      if (h > maxH) { w = w * maxH / h; h = maxH; }
-      canvas.width = w; canvas.height = h;
-      ctx.drawImage(img, 0, 0, w, h);
-      coverDataUrl = canvas.toDataURL("image/jpeg", 0.7);
-      previewImg.src = coverDataUrl;
-      previewImg.style.opacity = "1";
-      document.getElementById("artCover").value = "[已上傳]";
-      canvas.width = canvas.height = 0;
-    };
-    img.src = e.target.result;
+  var searchTerm = "";
+  function allPosts() { return builtinPosts; }
+  window.doSearch = function() {
+    searchTerm = document.getElementById("searchInput").value.trim().toLowerCase();
+    var btn = document.getElementById("searchClear");
+    btn.style.display = searchTerm ? "block" : "none";
+    if (searchTerm) { document.querySelectorAll(".tag-btn").forEach(function(t) { t.classList.remove("sel"); }); document.querySelector('.tag-btn[data-tag="all"]').classList.add("sel"); curTag = "all"; }
+    render();
   };
-  reader.readAsDataURL(file);
-}
-window.removeCover = function() {
-  coverDataUrl = "";
-  document.getElementById("coverPreview").style.display = "none";
-  document.getElementById("artCover").value = "";
-  document.getElementById("artCoverFile").value = "";
-}
-window.openArticleForm = function() { document.getElementById("articleModal").classList.add("open"); };
-window.closeArticleForm = function() { document.getElementById("articleModal").classList.remove("open"); };
-window.publishArticle = function() {
-  var title = document.getElementById("artTitle").value.trim();
-  var cover = coverDataUrl || document.getElementById("artCover").value.trim();
-  var cat = document.getElementById("artCat").value;
-  var excerpt = document.getElementById("artExcerpt").value.trim();
-  var content = document.getElementById("artContent").value.trim();
-  if (!title || !excerpt) return;
-  var catMap = { tech:{tag:"💻 技術", cc:"cat-tech", cv:"🚀"}, life:{tag:"🌈 生活", cc:"cat-life", cv:"🧘"}, anime:{tag:"🎬 動漫", cc:"cat-anime", cv:"🌌"}, design:{tag:"🎨 設計", cc:"cat-design", cv:"✨"}, thought:{tag:"💭 隨筆", cc:"cat-thought", cv:"🌿"}, travel:{tag:"✈️ 旅行", cc:"cat-travel", cv:"🗾"} };
-  var ci = catMap[cat];
-  var now = new Date();
-  var ds = now.getFullYear() + "-" + String(now.getMonth()+1).padStart(2,"0") + "-" + String(now.getDate()).padStart(2,"0");
-  userPosts.unshift({ id: _artId++, title:title, cover:cover || null, excerpt:excerpt, content:content || excerpt, date:ds, cat:cat, tag:ci.tag, cc:ci.cc, cv:ci.cv, rt:"剛剛發布", user:true });
-  saveArticles();
-  document.getElementById("artTitle").value = "";
-  coverDataUrl = "";
-  document.getElementById("coverPreview").style.display = "none";
-  document.getElementById("artCoverFile").value = "";
-  document.getElementById("artCover").value = "";
-  document.getElementById("artExcerpt").value = "";
-  document.getElementById("artContent").value = "";
-  closeArticleForm();
-  render();
-};
-window.deleteArticle = function(id) {
-  userPosts = userPosts.filter(function(p) { return p.id !== id; });
-  saveArticles();
-  render();
-};
-
-var searchTerm = "";
-window.doSearch = function() {
-  searchTerm = document.getElementById("searchInput").value.trim().toLowerCase();
-  var btn = document.getElementById("searchClear");
-  btn.style.display = searchTerm ? "block" : "none";
-  if (searchTerm) { document.querySelectorAll(".tag-btn").forEach(function(t) { t.classList.remove("sel"); }); document.querySelector('.tag-btn[data-tag="all"]').classList.add("sel"); curTag = "all"; }
-  render();
-}
-window.clearSearch = function() { document.getElementById("searchInput").value = ""; doSearch(); }
-function escHtml(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function(c) { return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]; }); }
-function render() {
+  window.clearSearch = function() { document.getElementById("searchInput").value = ""; doSearch(); };
+  function escHtml(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function(c) { return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]; }); }
+  function render() {
     var f = allPosts().filter(function(p) { return (curTag === "all" || p.cat === curTag) && (!searchTerm || p.title.toLowerCase().indexOf(searchTerm) !== -1 || p.excerpt.toLowerCase().indexOf(searchTerm) !== -1); });
     document.getElementById("postsGrid").innerHTML = f.map(function(p) {
-      return '<a href="article.html?id=' + p.id + '" style="text-decoration:none;color:inherit"><div class="card"' + (p.user?' user-article':'') + '><div class="card-cover"' + (p.cover ? ' style="background-image:url(' + p.cover + ');background-size:cover;background-position:center"' : '') + '>' + (p.cover ? '' : escHtml(p.cv)) + '</div><div class="card-body"><div class="card-meta"><span class="card-cat ' + p.cc + '">' + escHtml(p.tag) + '</span><span>📅 ' + escHtml(p.date) + '</span></div><div class="card-title">' + escHtml(p.title) + '</div><div class="card-excerpt">' + escHtml(p.excerpt) + '</div><div class="card-footer"><span>' + escHtml(p.rt) + ' 閱讀</span>' + (p.user ? '<button class="pub-art-delete" onclick="event.stopPropagation();event.preventDefault();deleteArticle('+p.id+')" title="刪除"><svg class="ico"><use href="#ico-delete"/></svg></button>' : '') + '<span class="card-more">閱讀更多 <svg class="ico"><use href="#ico-arrow"/></svg></span></div></div></div></a>';
+      return '<a href="article.html?id=' + p.id + '" style="text-decoration:none;color:inherit"><div class="card"><div class="card-cover"' + (p.cover ? ' style="background-image:url(' + p.cover + ');background-size:cover;background-position:center"' : '') + '>' + (p.cover ? '' : escHtml(p.cv)) + '</div><div class="card-body"><div class="card-meta"><span class="card-cat ' + p.cc + '">' + escHtml(p.tag) + '</span><span>📅 ' + escHtml(p.date) + '</span></div><div class="card-title">' + escHtml(p.title) + '</div><div class="card-excerpt">' + escHtml(p.excerpt) + '</div><div class="card-footer"><span>' + escHtml(p.rt) + ' 閱讀</span><span class="card-more">閱讀更多 <svg class="ico"><use href="#ico-arrow"/></svg></span></div></div></div></a>';
     }).join("");
   }
-  document.getElementById("tagFilter").addEventListener("click", function(e) {
+  document.getElementById("tagFilter").onclick = function(e) {
     var btn = e.target.closest(".tag-btn");
     if (btn) { document.querySelectorAll(".tag-btn").forEach(function(t) { t.classList.remove("sel"); }); btn.classList.add("sel"); curTag = btn.dataset.tag; render(); }
-  });
+  };
   render();
-});
-</script>
+});</script>
 
 <!-- Music Player -->
 <button class="music-toggle" id="musicToggle" title="音樂播放器" onclick="toggleMusic()"><svg class="ico" style="width:1.3em;height:1.3em"><use href="#ico-music"/></svg></button>

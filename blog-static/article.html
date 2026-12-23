@@ -66,7 +66,6 @@
     <a href="index.html"><svg class="ico"><use href="#ico-home"/></svg>首頁</a>
     <a href="posts.html" class="active"><svg class="ico"><use href="#ico-article"/></svg>文章</a>
     <a href="chatters.html"><svg class="ico"><use href="#ico-chat"/></svg>說說</a>
-    <a href="friends.html"><svg class="ico"><use href="#ico-people"/></svg>友鏈</a>
     <a href="about.html"><svg class="ico"><use href="#ico-person"/></svg>關於</a>
     <button class="theme-btn" id="themeBtn" title="主題切換"><svg class="ico"><use href="#ico-moon"/></svg></button>
   </div>
@@ -82,14 +81,12 @@
 <script src="posts-data.js"></script>
 <script src="app.js"></script>
 <script src="effects.js"></script>
+<script src="fish.js"></script>
 <script src="router.js"></script>
 <script>
 (function() {
   var id = parseInt(new URLSearchParams(window.location.search).get("id")) || 0;
-  var userPosts = [];
-  try { userPosts = JSON.parse(localStorage.getItem("ff_articles") || "[]"); } catch (e) { userPosts = []; }
-  var builtin = window.STARDUST_POSTS || [];
-  var all = userPosts.concat(builtin);
+  var all = window.STARDUST_POSTS || [];
   var article = all.find(function(p) { return p.id === id; });
   var container = document.getElementById("articlePage");
   function escHtml(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function(c) { return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]; }); }
