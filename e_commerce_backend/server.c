@@ -27,13 +27,16 @@
  *   GET    /api/orders          Authorization: Bearer <token>
  *   POST   /api/pay/qrcode      {"id":"GS..."}  生成/刷新支付宝沙箱支付二维码
  *   GET    /api/pay/status?id=GS...             查询支付宝支付状态（轮询）
+ *   POST   /api/wallet/recharge/qrcode {"amountCents":10000} 生成支付宝扫码充值二维码
+ *   GET    /api/wallet/recharge/status?id=RC...  查询充值是否到账（轮询，到账后自动加余额）
+ *   POST   /api/wallet/withdraw {"amountCents":10000} 从演示余额提现
  *   POST   /api/orders/action   {"id":"GS...","action":"ship|receive|cancel"}   (余额支付订单 receive 时从账户余额扣除订单金额；支付宝已支付订单不重复扣余额)
  *
  * 支付宝沙箱配置（不入库）:
  *   将应用私钥 PEM 放到 data/alipay_private.pem（可用环境变量 ALIPAY_PRIVATE_KEY_FILE 覆盖）
  *   APPID 默认 9021000175614375，可用环境变量 ALIPAY_APP_ID 覆盖
  *
- * 数据文件: data/users.txt, data/tokens.txt, data/carts.txt, data/addresses.txt, data/orders.txt
+ * 数据文件: data/users.txt, data/tokens.txt, data/carts.txt, data/addresses.txt, data/orders.txt, data/recharges.txt
  * 前端部署地址: https://haole257.github.io/e_commerce_website-src/
  */
 
@@ -127,7 +130,9 @@ static const Product *find_product(const char *id) {
 
 #define MAX_ADDRS  256
 #define MAX_ORDERS 512
+#define MAX_RECHARGES 256
 #define ADDR_ID_LEN 24
+#define RECHARGE_ID_LEN 32
 #define REGION_LEN 128
 #define DETAIL_LEN 192
 #define ORDER_ID_LEN 32
@@ -163,6 +168,14 @@ typedef struct {
     int  paid;                        /* 支付宝扫码是否已支付 */
     char trade_no[TRADE_NO_LEN];
 } Order;
+typedef struct {
+    char id[RECHARGE_ID_LEN];
+    char account[ACC_LEN];
+    int  amount_cents;
+    int  paid;
+    char created[ORDER_TIME_LEN];
+    char trade_no[TRADE_NO_LEN];
+} Recharge;
 
 static User  g_users[MAX_USERS];
 static int   g_user_count = 0;
@@ -174,6 +187,8 @@ static Address g_addrs[MAX_ADDRS];
 static int   g_addr_count = 0;
 static Order g_orders[MAX_ORDERS];
 static int   g_order_count = 0;
+static Recharge g_recharges[MAX_RECHARGES];
+static int   g_recharge_count = 0;
 
 /* 与前端 hashPassword 一致的 djb2 */
 static uint32_t hash_password(const char *s) {
@@ -533,6 +548,72 @@ static void load_orders(void) {
     fclose(f);
 }
 
+static void save_recharges(void) {
+    FILE *f = fopen("data/recharges.txt", "w");
+    int i;
+    if (!f) return;
+    for (i = 0; i < g_recharge_count; i++) {
+        fprintf(f, "%s|%s|%d|%d|%s|%s\n",
+            g_recharges[i].id, g_recharges[i].account, g_recharges[i].amount_cents,
+            g_recharges[i].paid, g_recharges[i].created, g_recharges[i].trade_no);
+    }
+    fclose(f);
+}
+
+static void load_recharges(void) {
+    FILE *f = fopen("data/recharges.txt", "r");
+    char line[1024];
+    if (!f) return;
+    while (fgets(line, sizeof line, f) && g_recharge_count < MAX_RECHARGES) {
+        char *parts[6];
+        Recharge *r;
+        if (split_pipe(line, parts, 6) < 6) continue;
+        r = &g_recharges[g_recharge_count];
+        memset(r, 0, sizeof *r);
+        strncpy(r->id, parts[0], RECHARGE_ID_LEN - 1);
+        strncpy(r->account, parts[1], ACC_LEN - 1);
+        r->amount_cents = atoi(parts[2]);
+        r->paid = atoi(parts[3]);
+        strncpy(r->created, parts[4], ORDER_TIME_LEN - 1);
+        strncpy(r->trade_no, parts[5], TRADE_NO_LEN - 1);
+        if (!r->id[0] || r->amount_cents <= 0) continue;
+        g_recharge_count++;
+    }
+    fclose(f);
+}
+
+static void gen_order_id(char *out, size_t cap) {
+    time_t now = time(NULL);
+    struct tm *lt = localtime(&now);
+    char ts[24], suffix[8];
+    int guard = 0, dup = 0, k;
+    strftime(ts, sizeof ts, "%y%m%d%H%M%S", lt);
+    do {
+        snprintf(suffix, sizeof suffix, "%02X", (unsigned)(rand() & 0xFF));
+        snprintf(out, cap, "GS%s%s", ts, suffix);
+        dup = 0;
+        for (k = 0; k < g_order_count; k++) {
+            if (strcmp(g_orders[k].id, out) == 0) { dup = 1; break; }
+        }
+    } while (dup && ++guard < 200);
+}
+
+static void gen_recharge_id(char *out, size_t cap) {
+    time_t now = time(NULL);
+    struct tm *lt = localtime(&now);
+    char ts[24], suffix[8];
+    int guard = 0, dup = 0, k;
+    strftime(ts, sizeof ts, "%y%m%d%H%M%S", lt);
+    do {
+        snprintf(suffix, sizeof suffix, "%02X", (unsigned)(rand() & 0xFF));
+        snprintf(out, cap, "RC%s%s", ts, suffix);
+        dup = 0;
+        for (k = 0; k < g_recharge_count; k++) {
+            if (strcmp(g_recharges[k].id, out) == 0) { dup = 1; break; }
+        }
+    } while (dup && ++guard < 200);
+}
+
 static int count_addresses(const char *account) {
     int i, n = 0;
     for (i = 0; i < g_addr_count; i++) {
@@ -823,13 +904,23 @@ static int alipay_call_api(const char *method, const char *biz, char *resp, size
     return alipay_https_post(body, resp, cap, err, err_cap);
 }
 
-static int alipay_precreate(const char *order_id, int total_cents, char *qr, size_t qr_cap,
-                            char *err, size_t err_cap) {
+static int alipay_error_retryable(const char *err) {
+    if (!err) return 0;
+    return strstr(err, "ACQ.SYSTEM_ERROR") != NULL ||
+           strstr(err, "isp.unknow-error") != NULL ||
+           strstr(err, "请求支付宝网关失败") != NULL ||
+           strstr(err, "连接支付宝网关失败") != NULL ||
+           strstr(err, "返回了空响应") != NULL ||
+           strstr(err, "无法解析") != NULL;
+}
+
+static int alipay_precreate(const char *order_id, int total_cents, const char *title,
+                            char *qr, size_t qr_cap, char *err, size_t err_cap) {
     char subject_raw[160], subject[512], biz[1024], resp[16384];
     char code[32] = {0}, sub_code[128] = {0}, sub_msg[512] = {0};
     int yuan = total_cents / 100, cent = total_cents % 100;
 
-    snprintf(subject_raw, sizeof subject_raw, "极客选品订单 %s", order_id);
+    snprintf(subject_raw, sizeof subject_raw, "%s %s", title && title[0] ? title : "极客选品订单", order_id);
     json_escape(subject_raw, subject, sizeof subject);
     snprintf(biz, sizeof biz,
         "{\"out_trade_no\":\"%s\",\"total_amount\":\"%d.%02d\",\"subject\":\"%s\"}",
@@ -891,9 +982,14 @@ static int alipay_query_paid(const char *order_id, int *paid, char *trade_no, si
 
 #else /* 非 Windows 环境下不启用支付宝沙箱（仅保留可编译的占位实现） */
 
-static int alipay_precreate(const char *order_id, int total_cents, char *qr, size_t qr_cap,
-                            char *err, size_t err_cap) {
-    (void)order_id; (void)total_cents; (void)qr; (void)qr_cap;
+static int alipay_error_retryable(const char *err) {
+    (void)err;
+    return 0;
+}
+
+static int alipay_precreate(const char *order_id, int total_cents, const char *title,
+                            char *qr, size_t qr_cap, char *err, size_t err_cap) {
+    (void)order_id; (void)total_cents; (void)title; (void)qr; (void)qr_cap;
     snprintf(err, err_cap, "当前构建不支持支付宝沙箱，请在 Windows 环境运行");
     return 0;
 }
@@ -906,6 +1002,25 @@ static int alipay_query_paid(const char *order_id, int *paid, char *trade_no, si
 }
 
 #endif
+
+static int alipay_query_paid_retry(const char *order_id, int *paid, char *trade_no, size_t trade_no_cap,
+                                   char *err, size_t err_cap) {
+    int attempt, ok = 0;
+    for (attempt = 0; attempt < 3; attempt++) {
+        if (attempt > 0) {
+#ifdef _WIN32
+            Sleep(250);
+#else
+            usleep(250000);
+#endif
+        }
+        err[0] = 0;
+        ok = alipay_query_paid(order_id, paid, trade_no, trade_no_cap, err, err_cap);
+        if (ok) return 1;
+        if (!alipay_error_retryable(err)) return 0;
+    }
+    return 0;
+}
 
 /* ------------------------------ HTTP 基础 ------------------------------ */
 
@@ -1350,12 +1465,123 @@ static void handle_client(sock_t s) {
         return;
     }
 
-    if ((strcmp(req.path, "/api/wallet/recharge") == 0 || strcmp(req.path, "/api/wallet/withdraw") == 0) &&
-        strcmp(req.method, "POST") == 0) {
+    if (strcmp(req.path, "/api/wallet/recharge") == 0 && strcmp(req.method, "POST") == 0) {
+        respond_json(s, 400, "Bad Request", "{\"error\":\"充值已改为支付宝扫码支付，请刷新页面后重试\"}");
+        return;
+    }
+
+    if (strcmp(req.path, "/api/wallet/recharge/qrcode") == 0 && strcmp(req.method, "POST") == 0) {
         Token *t = find_token(req.auth);
         User *u;
         int amount_cents = 0;
-        int is_withdraw;
+        Recharge *r;
+        char qr[2048], err[512], qr_esc[4096], err_esc[1024], out[6400];
+        int attempt, ok = 0;
+        time_t now;
+        struct tm *lt;
+        if (!t) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
+        u = find_user(t->account);
+        if (!u) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
+        if (!json_get_int(req.body, "amountCents", &amount_cents) || amount_cents <= 0 || amount_cents > 100000000) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"请输入有效的金额（单笔 0.01 ~ 1,000,000 元）\"}");
+            return;
+        }
+        if (g_recharge_count >= MAX_RECHARGES) {
+            respond_json(s, 503, "Service Unavailable", "{\"error\":\"充值记录数量已达上限\"}");
+            return;
+        }
+        r = &g_recharges[g_recharge_count];
+        memset(r, 0, sizeof *r);
+        strncpy(r->account, t->account, ACC_LEN - 1);
+        r->amount_cents = amount_cents;
+        r->paid = 0;
+        now = time(NULL);
+        lt = localtime(&now);
+        strftime(r->created, sizeof r->created, "%Y-%m-%d %H:%M:%S", lt);
+        for (attempt = 0; attempt < 4; attempt++) {
+            if (attempt > 0) {
+#ifdef _WIN32
+                Sleep(300);
+#else
+                usleep(300000);
+#endif
+            }
+            gen_recharge_id(r->id, sizeof r->id);
+            err[0] = 0;
+            if (alipay_precreate(r->id, r->amount_cents, "极客选品余额充值", qr, sizeof qr, err, sizeof err)) {
+                ok = 1;
+                break;
+            }
+            if (!alipay_error_retryable(err)) break;
+        }
+        if (!ok) {
+            memset(r, 0, sizeof *r);
+            json_escape(err, err_esc, sizeof err_esc);
+            snprintf(out, sizeof out, "{\"error\":\"%s\"}", err_esc);
+            respond_json(s, 502, "Bad Gateway", out);
+            return;
+        }
+        g_recharge_count++;
+        save_recharges();
+        json_escape(qr, qr_esc, sizeof qr_esc);
+        snprintf(out, sizeof out,
+            "{\"ok\":true,\"recharge\":{\"id\":\"%s\",\"amountCents\":%d,\"qrCode\":\"%s\"}}",
+            r->id, r->amount_cents, qr_esc);
+        respond_json(s, 200, "OK", out);
+        return;
+    }
+
+    if (strcmp(req.path, "/api/wallet/recharge/status") == 0 && strcmp(req.method, "GET") == 0) {
+        Token *t = find_token(req.auth);
+        const char *id_val = query_value(&req, "id");
+        char id[RECHARGE_ID_LEN] = {0};
+        Recharge *r = NULL;
+        User *u;
+        int i;
+        char user_json[768], out[1024];
+        if (!t) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
+        if (id_val) strncpy(id, id_val, sizeof id - 1);
+        if (!id[0]) { respond_json(s, 400, "Bad Request", "{\"error\":\"参数错误\"}"); return; }
+        for (i = 0; i < g_recharge_count; i++) {
+            if (strcmp(g_recharges[i].account, t->account) == 0 && strcmp(g_recharges[i].id, id) == 0) {
+                r = &g_recharges[i];
+                break;
+            }
+        }
+        if (!r) { respond_json(s, 404, "Not Found", "{\"error\":\"充值记录不存在\"}"); return; }
+        u = find_user(t->account);
+        if (!u) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
+        if (!r->paid) {
+            int paid = 0;
+            char trade_no[TRADE_NO_LEN] = {0}, err[512], err_esc[1024];
+            if (!alipay_query_paid_retry(r->id, &paid, trade_no, sizeof trade_no, err, sizeof err)) {
+                json_escape(err, err_esc, sizeof err_esc);
+                snprintf(out, sizeof out, "{\"error\":\"%s\"}", err_esc);
+                respond_json(s, 502, "Bad Gateway", out);
+                return;
+            }
+            if (paid) {
+                r->paid = 1;
+                strncpy(r->trade_no, trade_no, TRADE_NO_LEN - 1);
+                save_recharges();
+                u->balance += r->amount_cents;
+                save_users();
+            }
+        }
+        if (r->paid) {
+            output_user(u, user_json, sizeof user_json);
+            snprintf(out, sizeof out, "{\"ok\":true,\"paid\":true,\"rechargeId\":\"%s\",\"user\":%s}", r->id, user_json);
+        } else {
+            snprintf(out, sizeof out, "{\"ok\":true,\"paid\":false,\"tradeStatus\":\"WAIT_BUYER_PAY\"}");
+        }
+        respond_json(s, 200, "OK", out);
+        return;
+    }
+
+    if (strcmp(req.path, "/api/wallet/withdraw") == 0 && strcmp(req.method, "POST") == 0) {
+        Token *t = find_token(req.auth);
+        User *u;
+        int amount_cents = 0;
         char out[1024], user_json[768];
         if (!t) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
         u = find_user(t->account);
@@ -1364,12 +1590,11 @@ static void handle_client(sock_t s) {
             respond_json(s, 400, "Bad Request", "{\"error\":\"请输入有效的金额（单笔 0.01 ~ 1,000,000 元）\"}");
             return;
         }
-        is_withdraw = (strcmp(req.path, "/api/wallet/withdraw") == 0);
-        if (is_withdraw && u->balance < (long long)amount_cents) {
+        if (u->balance < (long long)amount_cents) {
             respond_json(s, 400, "Bad Request", "{\"error\":\"账户余额不足\"}");
             return;
         }
-        if (is_withdraw) u->balance -= amount_cents; else u->balance += amount_cents;
+        u->balance -= amount_cents;
         save_users();
         output_user(u, user_json, sizeof user_json);
         snprintf(out, sizeof out, "{\"user\":%s}", user_json);
@@ -1544,7 +1769,23 @@ static void handle_client(sock_t s) {
         }
         {
             char qr[2048], err[512], qr_esc[4096], err_esc[1024], out[6400];
-            if (!alipay_precreate(o->id, o->total * 100, qr, sizeof qr, err, sizeof err)) {
+            int attempt, ok = 0;
+            for (attempt = 0; attempt < 2; attempt++) {
+                if (attempt > 0) {
+#ifdef _WIN32
+                    Sleep(300);
+#else
+                    usleep(300000);
+#endif
+                }
+                err[0] = 0;
+                if (alipay_precreate(o->id, o->total * 100, "极客选品订单", qr, sizeof qr, err, sizeof err)) {
+                    ok = 1;
+                    break;
+                }
+                if (!alipay_error_retryable(err)) break;
+            }
+            if (!ok) {
                 json_escape(err, err_esc, sizeof err_esc);
                 snprintf(out, sizeof out, "{\"error\":\"%s\"}", err_esc);
                 respond_json(s, 502, "Bad Gateway", out);
@@ -1589,7 +1830,7 @@ static void handle_client(sock_t s) {
         {
             int paid = 0;
             char trade_no[TRADE_NO_LEN] = {0}, err[512], err_esc[1024], out[1024];
-            if (!alipay_query_paid(o->id, &paid, trade_no, sizeof trade_no, err, sizeof err)) {
+            if (!alipay_query_paid_retry(o->id, &paid, trade_no, sizeof trade_no, err, sizeof err)) {
                 json_escape(err, err_esc, sizeof err_esc);
                 snprintf(out, sizeof out, "{\"error\":\"%s\"}", err_esc);
                 respond_json(s, 502, "Bad Gateway", out);
@@ -1765,22 +2006,7 @@ static void handle_client(sock_t s) {
         lt = localtime(&now);
         o = &g_orders[g_order_count];
         memset(o, 0, sizeof *o);
-        {
-            char ts[24], suffix[8];
-            int guard = 0;
-            strftime(ts, sizeof ts, "%y%m%d%H%M%S", lt);
-            do {
-                snprintf(suffix, sizeof suffix, "%02X", (unsigned)(rand() & 0xFF));
-                snprintf(o->id, sizeof o->id, "GS%s%s", ts, suffix);
-                i = 0;
-                {
-                    int k;
-                    for (k = 0; k < g_order_count; k++) {
-                        if (strcmp(g_orders[k].id, o->id) == 0) { i = 1; break; }
-                    }
-                }
-            } while (i && ++guard < 50);
-        }
+        gen_order_id(o->id, sizeof o->id);
         strftime(o->created, sizeof o->created, "%Y-%m-%d %H:%M:%S", lt);
         strncpy(o->account, t->account, ACC_LEN - 1);
         strncpy(o->items, items_buf, ITEMS_LEN - 1);
@@ -1798,7 +2024,25 @@ static void handle_client(sock_t s) {
         if (strcmp(o->pay_method, "alipay") == 0) {
             char qr[2048], err[512], qr_esc[4096], err_esc[1024];
             char obj[4096], out[6400];
-            if (!alipay_precreate(o->id, o->total * 100, qr, sizeof qr, err, sizeof err)) {
+            int attempt, ok = 0;
+            /* 支付宝 precreate 偶发 aop.ACQ.SYSTEM_ERROR；按官方建议换新单号自动重试 */
+            for (attempt = 0; attempt < 4; attempt++) {
+                if (attempt > 0) {
+                    gen_order_id(o->id, sizeof o->id);
+#ifdef _WIN32
+                    Sleep(300);
+#else
+                    usleep(300000);
+#endif
+                }
+                err[0] = 0;
+                if (alipay_precreate(o->id, o->total * 100, "极客选品订单", qr, sizeof qr, err, sizeof err)) {
+                    ok = 1;
+                    break;
+                }
+                if (!alipay_error_retryable(err)) break;
+            }
+            if (!ok) {
                 g_order_count--;
                 memset(o, 0, sizeof *o);
                 json_escape(err, err_esc, sizeof err_esc);
@@ -1863,6 +2107,7 @@ int main(int argc, char **argv) {
     load_carts();
     load_addresses();
     load_orders();
+    load_recharges();
     if (g_addr_count == 0 && find_user("demo")) {
         Address *a = &g_addrs[g_addr_count++];
         memset(a, 0, sizeof *a);

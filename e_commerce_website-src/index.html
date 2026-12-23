@@ -387,10 +387,10 @@
   <div class="modal-overlay hidden" id="payOverlay">
     <div class="panel-modal pay-modal" role="dialog" aria-modal="true" aria-label="支付宝扫码支付">
       <button class="modal-close" id="payClose" aria-label="关闭">&times;</button>
-      <h2 class="panel-title">支付宝扫码支付</h2>
+      <h2 class="panel-title" id="payTitle">支付宝扫码支付</h2>
       <div class="pay-body">
-        <p class="pay-order">订单号 <b id="payOrderId"></b></p>
-        <div class="pay-amount">应付金额 <strong id="payAmount">¥0</strong></div>
+        <p class="pay-order"><span id="payRefLabel">订单号</span> <b id="payOrderId"></b></p>
+        <div class="pay-amount"><span id="payAmountLabel">应付金额</span> <strong id="payAmount">¥0</strong></div>
         <div class="pay-qr-box" id="payQrBox"><div class="mini-empty">正在生成支付宝二维码…</div></div>
         <p class="pay-status" id="payStatus">请使用支付宝沙箱 App 扫码支付，支付成功后会自动确认</p>
         <p class="pay-tip">沙箱测试买家账号：rgvhsx1963@sandbox.com（登录密码 / 支付密码均为 111111）</p>

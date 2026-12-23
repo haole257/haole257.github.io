@@ -31,6 +31,8 @@
   let payOrderId = '';
   let payPollTimer = null;
   let payChecking = false;
+  let payMode = 'order'; // 'order' | 'recharge'
+  let payRechargeAmount = 0;
 
   const ORDER_STATUS = {
     pending: { text: '待发货', cls: 'pending' },
@@ -771,6 +773,8 @@
     $('#payOverlay').classList.add('hidden');
     payOrderId = '';
     payChecking = false;
+    payMode = 'order';
+    payRechargeAmount = 0;
     syncBodyOverflow();
   }
 
@@ -791,15 +795,34 @@
     toast('支付宝支付成功，订单 ' + id + ' 已进入待发货');
   }
 
+  function handleRechargeSuccess(data) {
+    const amount = payRechargeAmount;
+    stopPayPolling();
+    if (data && data.user) {
+      accountInfo = data.user;
+      localWrite(SESSION_KEY, accountInfo);
+      updateAuthUI();
+    }
+    closePayModal();
+    accountPanel = 'view';
+    if (!$('#accountOverlay').classList.contains('hidden')) renderAccount();
+    toast('充值成功，余额已到账 ' + money(amount));
+  }
+
   async function checkPayStatus(silent) {
     if (!payOrderId || payChecking) return;
     payChecking = true;
     const id = payOrderId;
+    const mode = payMode;
     try {
-      const data = await api('/api/pay/status?id=' + encodeURIComponent(id), { auth: true });
-      if (payOrderId !== id) return;
+      const url = mode === 'recharge'
+        ? '/api/wallet/recharge/status?id=' + encodeURIComponent(id)
+        : '/api/pay/status?id=' + encodeURIComponent(id);
+      const data = await api(url, { auth: true });
+      if (payOrderId !== id || payMode !== mode) return;
       if (data.paid) {
-        await handlePaySuccess();
+        if (mode === 'recharge') handleRechargeSuccess(data);
+        else await handlePaySuccess();
       } else if (!silent) {
         $('#payStatus').textContent = '尚未检测到支付，请在支付宝沙箱 App 中完成付款';
       }
@@ -815,11 +838,20 @@
     payPollTimer = setInterval(() => { checkPayStatus(true); }, 3000);
   }
 
+  function setPayModalChrome(mode, refId, amountYuan) {
+    $('#payTitle').textContent = mode === 'recharge' ? '支付宝扫码充值' : '支付宝扫码支付';
+    $('#payRefLabel').textContent = mode === 'recharge' ? '充值单号' : '订单号';
+    $('#payAmountLabel').textContent = mode === 'recharge' ? '充值金额' : '应付金额';
+    $('#payOrderId').textContent = refId;
+    $('#payAmount').textContent = money(amountYuan);
+  }
+
   async function openPayModal(orderId, qrCode, orderObj) {
     const target = orderObj || orders.find((o) => o.id === orderId);
+    payMode = 'order';
+    payRechargeAmount = 0;
     payOrderId = orderId;
-    $('#payOrderId').textContent = orderId;
-    $('#payAmount').textContent = money(target ? target.total : 0);
+    setPayModalChrome('order', orderId, target ? target.total : 0);
     $('#payStatus').textContent = '请使用支付宝沙箱 App 扫码支付，支付成功后会自动确认';
     $('#payOverlay').classList.remove('hidden');
     document.body.style.overflow = 'hidden';
@@ -838,6 +870,20 @@
         box.innerHTML = '<div class="mini-empty">' + esc(e.message || '二维码生成失败') + '</div>';
       }
     }
+    startPayPolling();
+  }
+
+  function openRechargePayModal(recharge) {
+    const amountCents = Number(recharge.amountCents || 0);
+    payMode = 'recharge';
+    payRechargeAmount = amountCents / 100;
+    payOrderId = recharge.id;
+    setPayModalChrome('recharge', recharge.id, payRechargeAmount);
+    $('#payStatus').textContent = '请使用支付宝沙箱 App 扫码支付，支付成功后余额会自动到账';
+    $('#payOverlay').classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    if (recharge.qrCode) renderQrCode(recharge.qrCode);
+    else $('#payQrBox').innerHTML = '<div class="mini-empty">未获取到支付宝充值二维码</div>';
     startPayPolling();
   }
 
@@ -906,10 +952,11 @@
         <label class="field"><span>${isRecharge ? '充值金额（元）' : '提现金额（元）'}</span>
           <input id="walletAmount" type="number" min="0.01" step="0.01" max="${maxYuan}" placeholder="请输入金额，如 100" required>
         </label>
+        ${isRecharge ? '<p class="wallet-hint">点击后将生成支付宝充值二维码，使用支付宝沙箱扫码支付成功后金额自动计入账户余额。</p>' : ''}
         <p class="form-error hidden" id="walletError"></p>
         <div class="form-actions">
           <button type="button" class="btn btn-ghost" data-account-act="cancel">取消</button>
-          <button type="submit" class="btn btn-primary">${isRecharge ? '确认充值' : '确认提现'}</button>
+          <button type="submit" class="btn btn-primary">${isRecharge ? '生成支付宝充值二维码' : '确认提现'}</button>
         </div>
       </form>`;
   }
@@ -960,7 +1007,7 @@
           </div>
         </div>
         ${(accountPanel === 'recharge' || accountPanel === 'withdraw') ? walletFormHtml() : ''}
-        <p class="balance-note">演示环境虚拟余额，充值 / 提现不会产生真实资金交易。新用户注册赠送 ¥100 新人礼金。</p>
+        <p class="balance-note">充值使用支付宝沙箱扫码支付，不会产生真实扣款；提现为演示操作。新用户注册赠送 ¥100 新人礼金。</p>
       </div>`;
     if (accountPanel === 'recharge' || accountPanel === 'withdraw') {
       setTimeout(() => { const el = $('#walletAmount'); if (el) el.focus(); }, 60);
@@ -994,24 +1041,34 @@
     e.preventDefault();
     const isRecharge = accountPanel === 'recharge';
     const err = $('#walletError');
+    const btn = e.target.querySelector('button[type="submit"]');
     const raw = $('#walletAmount').value.trim();
     const yuan = Number(raw);
     if (!raw || !isFinite(yuan) || yuan <= 0) { err.textContent = '请输入大于 0 的金额'; err.classList.remove('hidden'); return; }
     const cents = Math.round(yuan * 100);
     if (cents < 1 || cents > 100000000) { err.textContent = '单笔金额需在 0.01 ~ 1,000,000 元之间'; err.classList.remove('hidden'); return; }
     if (!isRecharge && cents > (accountInfo.balanceCents || 0)) { err.textContent = '提现金额不能超过账户余额'; err.classList.remove('hidden'); return; }
+    err.classList.add('hidden');
+    if (btn) btn.disabled = true;
     try {
-      const data = await api(isRecharge ? '/api/wallet/recharge' : '/api/wallet/withdraw', { method: 'POST', auth: true, body: { amountCents: cents } });
+      if (isRecharge) {
+        const data = await api('/api/wallet/recharge/qrcode', { method: 'POST', auth: true, body: { amountCents: cents } });
+        if (!data.recharge || !data.recharge.qrCode) throw new Error('未获取到支付宝充值二维码');
+        openRechargePayModal(data.recharge);
+        return;
+      }
+      const data = await api('/api/wallet/withdraw', { method: 'POST', auth: true, body: { amountCents: cents } });
       accountInfo = data.user || accountInfo;
       localWrite(SESSION_KEY, accountInfo);
       updateAuthUI();
       accountPanel = 'view';
       renderAccount();
-      const amt = '¥' + formatAmount(cents / 100);
-      toast(isRecharge ? ('充值成功，到账 ' + amt) : ('提现成功，已转出 ' + amt));
+      toast('提现成功，已转出 ¥' + formatAmount(cents / 100));
     } catch (error) {
       err.textContent = error.message || '操作失败';
       err.classList.remove('hidden');
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 

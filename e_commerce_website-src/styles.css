@@ -283,6 +283,7 @@ img { display: block; max-width: 100%; }
 
 /* ---------- 弹窗 / 抽屉 ---------- */
 .modal-overlay, .drawer-overlay { position: fixed; inset: 0; z-index: 100; background: rgba(12, 18, 32, .5); backdrop-filter: blur(4px); display: grid; place-items: center; padding: 20px; }
+#payOverlay { z-index: 150; }
 .auth-modal { position: relative; width: min(420px, 100%); background: #fff; border-radius: 20px; padding: 34px 32px 28px; box-shadow: 0 24px 70px rgba(9,16,32,.25); animation: pop .25s ease; }
 @keyframes pop { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }
 .modal-close { position: absolute; right: 16px; top: 12px; width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: #98a1af; font-size: 24px; line-height: 1; }
@@ -566,6 +567,7 @@ img { display: block; max-width: 100%; }
 .balance-note { margin: 10px 0 0; font-size: 11px; color: var(--muted); line-height: 1.6; }
 .wallet-form, .account-form { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #cddcf8; }
 .wallet-form { border-top: 0; padding-top: 0; }
+.wallet-hint { margin: -4px 0 10px; font-size: 12px; color: #64748b; line-height: 1.6; }
 .wallet-presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .wallet-chip { padding: 6px 14px; border-radius: 999px; border: 1px solid #cbd9f7; background: #fff; color: #374151; font-size: 12px; font-weight: 600; transition: .2s; }
 .wallet-chip:hover, .wallet-chip.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }
