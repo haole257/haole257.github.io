@@ -2,11 +2,11 @@
 ## Docs: https://hexo.io/docs/configuration.html
 
 # Site
-title: 洪标的博客
+title: 烧冻鸡翅的小站
 subtitle: 嵌入式开发技术笔记
 description: 一个嵌入式软件工程师的技术笔记与成长记录
 keywords: 嵌入式, MCU, 固件, FreeRTOS, STM32, 技术
-author: 洪标
+author: 烧冻鸡翅
 language: zh-CN
 timezone: Asia/Shanghai
 

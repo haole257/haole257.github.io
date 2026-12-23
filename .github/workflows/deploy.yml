@@ -32,15 +32,14 @@ jobs:
         working-directory: blog-src
         run: npm ci
 
-      - name: Build blog
-        working-directory: blog-src
-        run: npx hexo generate
+      - name: Build blog data from Markdown
+        run: node scripts/build-posts.js
 
       - name: Assemble site
         run: |
           mkdir -p _site/blog _site/e_commerce_website-src
           cp index.html _site/index.html
-          cp -r blog-src/public/. _site/blog/
+          cp -r blog-static/. _site/blog/
           cp -r e_commerce_website-src/. _site/e_commerce_website-src/
 
       - name: Setup Pages
