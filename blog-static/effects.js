@@ -234,10 +234,12 @@
     }
     walk(document.body);
   }
+  window.__applyRainbow = initRainbowText;
 
   /* ---------- 5. 浏览器标题恶搞 ---------- */
   function initTitlePrank() {
     var baseTitle = document.title;
+    window.__setBaseTitle = function (t) { baseTitle = t || ''; if (!document.hidden) document.title = baseTitle; };
     var hiddenMsgs = [
       '🍗 别走呀，鸡翅要凉了！',
       '👀 你去哪了？快回来看看',
@@ -324,6 +326,9 @@
     var hint = document.getElementById('mpHint');
 
     var STOP_KEY = 'sdjz_bgm_stopped';
+    var POS_KEY = 'sdjz_bgm_pos';
+    var savedPos = 0;
+    try { savedPos = parseFloat(sessionStorage.getItem(POS_KEY) || '0') || 0; } catch (e) {}
     var manualStopped = false;
     try { manualStopped = sessionStorage.getItem(STOP_KEY) === '1'; } catch (e) {}
     var pendingAuto = false;
@@ -385,11 +390,28 @@
 
     audio.volume = 0.7;
     audio.loop = true;
-    audio.addEventListener('loadedmetadata', function () { durEl.textContent = fmt(audio.duration); });
+    var lastPosSave = 0;
+    audio.addEventListener('loadedmetadata', function () {
+      durEl.textContent = fmt(audio.duration);
+      if (savedPos > 0 && savedPos < audio.duration - 1) {
+        try { audio.currentTime = savedPos; } catch (e) {}
+      }
+      savedPos = 0;
+    });
     audio.addEventListener('timeupdate', function () {
       if (audio.duration) fill.style.width = ((audio.currentTime / audio.duration) * 100).toFixed(2) + '%';
       curEl.textContent = fmt(audio.currentTime);
+      var now = Date.now();
+      if (now - lastPosSave > 900) {
+        lastPosSave = now;
+        try { sessionStorage.setItem(POS_KEY, audio.currentTime.toFixed(2)); } catch (e) {}
+      }
     });
+    function savePosition() {
+      try { sessionStorage.setItem(POS_KEY, audio.currentTime.toFixed(2)); } catch (e) {}
+    }
+    window.addEventListener('pagehide', savePosition);
+    window.addEventListener('beforeunload', savePosition);
     audio.addEventListener('play', function () { pendingAuto = false; setPlayingUI(); });
     audio.addEventListener('pause', setPlayingUI);
     audio.addEventListener('ended', setPlayingUI);
@@ -410,6 +432,7 @@
       pendingAuto = false;
       audio.pause();
       audio.currentTime = 0;
+      try { sessionStorage.setItem(POS_KEY, '0'); } catch (e) {}
       fill.style.width = '0%';
       curEl.textContent = '0:00';
       setPlayingUI();
