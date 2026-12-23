@@ -675,6 +675,8 @@
           <span class="order-time">${esc(o.createdAt)}</span>
           <span class="order-total">共 ${o.count} 件 · 合计 <strong>${money(itemTotal || o.total)}</strong></span>
         </footer>
+        ${o.status === 'shipped' ? `<p class="order-pay-hint">确认收货后将从账户余额扣除 ${money(itemTotal || o.total)}</p>` : ''}
+        ${o.status === 'done' ? `<p class="order-pay-hint paid">已从账户余额扣除 ${money(itemTotal || o.total)}</p>` : ''}
         ${actions ? `<div class="order-actions">${actions}</div>` : ''}
       </article>`;
     }).join('');
@@ -700,10 +702,17 @@
 
   async function orderAction(id, action) {
     try {
+      const target = orders.find((o) => o.id === id);
       const data = await api('/api/orders/action', { method: 'POST', auth: true, body: { id: id, action: action } });
       orders = data.orders || [];
       renderOrders();
-      toast(action === 'ship' ? '已模拟发货' : action === 'receive' ? '已确认收货' : '订单已取消');
+      if (action === 'receive') {
+        const paid = money(target ? target.total : 0);
+        toast('已确认收货，已从账户余额扣除 ' + paid);
+        if (accountInfo) fetchAccount().catch(() => {});
+      } else {
+        toast(action === 'ship' ? '已模拟发货' : '订单已取消');
+      }
     } catch (e) { toast(e.message); }
   }
 

@@ -25,7 +25,7 @@
  *   POST   /api/addresses/default {"id":"a1"}   Authorization: Bearer <token>
  *   POST   /api/checkout        {"addressId":"a1"} 或 {"addressId":"a1","itemId":"p1","qty":1}
  *   GET    /api/orders          Authorization: Bearer <token>
- *   POST   /api/orders/action   {"id":"GS...","action":"ship|receive|cancel"}
+ *   POST   /api/orders/action   {"id":"GS...","action":"ship|receive|cancel"}   (receive 时从账户余额扣除订单金额)
  *
  * 数据文件: data/users.txt, data/tokens.txt, data/carts.txt, data/addresses.txt, data/orders.txt
  * 前端部署地址: https://haole257.github.io/e_commerce_website-src/
@@ -1231,6 +1231,19 @@ static void handle_client(sock_t s) {
         if (strcmp(action, "ship") == 0 && strcmp(o->status, "pending") == 0) {
             strcpy(o->status, "shipped");
         } else if (strcmp(action, "receive") == 0 && strcmp(o->status, "shipped") == 0) {
+            User *buyer = find_user(t->account);
+            long long cost = (long long)o->total * 100;
+            if (!buyer) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
+            if (buyer->balance < cost) {
+                char msg[256];
+                snprintf(msg, sizeof msg,
+                    "{\"error\":\"账户余额不足，需支付 ¥%lld.%02lld，当前余额 ¥%lld.%02lld\"}",
+                    cost / 100, cost % 100, buyer->balance / 100, buyer->balance % 100);
+                respond_json(s, 400, "Bad Request", msg);
+                return;
+            }
+            buyer->balance -= cost;
+            save_users();
             strcpy(o->status, "done");
         } else if (strcmp(action, "cancel") == 0 && strcmp(o->status, "pending") == 0) {
             strcpy(o->status, "cancelled");
