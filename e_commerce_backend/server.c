@@ -11,16 +11,23 @@
  * API:
  *   GET    /api/health
  *   GET    /api/products
+ *   GET    /api/product?id=p1
  *   POST   /api/auth/register   {"account":"...","password":"..."}
  *   POST   /api/auth/login      {"account":"...","password":"..."}
  *   GET    /api/auth/me         Authorization: Bearer <token>
  *   GET    /api/cart            Authorization: Bearer <token>
  *   POST   /api/cart            {"id":"p1","delta":1}   Authorization: Bearer <token>
  *   DELETE /api/cart?id=p1      Authorization: Bearer <token>
- *   POST   /api/checkout        Authorization: Bearer <token>
+ *   GET    /api/addresses       Authorization: Bearer <token>
+ *   POST   /api/addresses       {"id?":"a1","name":"...","phone":"...","region":"...","detail":"...","isDefault":1}
+ *   DELETE /api/addresses?id=a1 Authorization: Bearer <token>
+ *   POST   /api/addresses/default {"id":"a1"}   Authorization: Bearer <token>
+ *   POST   /api/checkout        {"addressId":"a1"} 或 {"addressId":"a1","itemId":"p1","qty":1}
+ *   GET    /api/orders          Authorization: Bearer <token>
+ *   POST   /api/orders/action   {"id":"GS...","action":"ship|receive|cancel"}
  *
- * 数据文件: data/users.txt, data/carts.txt
- * 前端部署地址: https://dlp-sys.github.io/e_commerce_website-src/
+ * 数据文件: data/users.txt, data/carts.txt, data/addresses.txt, data/orders.txt
+ * 前端部署地址: https://haole257.github.io/e_commerce_website-src/
  */
 
 #ifdef _WIN32
@@ -66,17 +73,18 @@ typedef struct {
     int price;
     int old_price;
     int sales;
+    int stock;
 } Product;
 
 static const Product PRODUCTS[] = {
-    {"p1","星曜 X7 Pro 智能手机","2K 高刷屏 · 旗舰三摄 · 5000mAh 大电池","assets/product-phone.png","phone","热卖","hot",3299,3699,2841},
-    {"p2","静界 ANC 头戴式降噪耳机","主动降噪 · 40 小时续航 · 空间音频","assets/product-headphones.png","audio","直降 200","",899,1099,5320},
-    {"p3","轻翼 Air 14 超薄笔记本","1.2kg 轻薄机身 · 2.8K 屏 · 全天续航","assets/product-laptop.png","computer","新品","new",5699,6299,1260},
-    {"p4","脉动 S2 智能运动手表","血氧心率监测 · 100+ 运动模式 · 防水","assets/product-watch.png","wearable","热卖","hot",799,999,3672},
-    {"p5","机械师 K87 无线机械键盘","客制化轴体 · 三模连接 · RGB 背光","assets/product-keyboard.png","accessory","限时价","",429,559,4180},
-    {"p6","光影 M1 微单相机","2400 万像素 · 4K 视频 · 五轴防抖","assets/product-camera.png","camera","新品","new",4299,4699,856},
-    {"p7","星曜 X7 标准版 智能手机","6.7 英寸护眼屏 · 大电池 · 影像增强","assets/product-phone.png","phone","直降 300","",2699,2999,1905},
-    {"p8","静界 Lite 真无线蓝牙耳机","轻盈入耳 · 低延迟 · 通话降噪","assets/product-headphones.png","audio","新人价","",399,499,6210}
+    {"p1","星曜 X7 Pro 智能手机","2K 高刷屏 · 旗舰三摄 · 5000mAh 大电池","assets/product-phone.png","phone","热卖","hot",3299,3699,2841,128},
+    {"p2","静界 ANC 头戴式降噪耳机","主动降噪 · 40 小时续航 · 空间音频","assets/product-headphones.png","audio","直降 200","",899,1099,5320,86},
+    {"p3","轻翼 Air 14 超薄笔记本","1.2kg 轻薄机身 · 2.8K 屏 · 全天续航","assets/product-laptop.png","computer","新品","new",5699,6299,1260,42},
+    {"p4","脉动 S2 智能运动手表","血氧心率监测 · 100+ 运动模式 · 防水","assets/product-watch.png","wearable","热卖","hot",799,999,3672,210},
+    {"p5","机械师 K87 无线机械键盘","客制化轴体 · 三模连接 · RGB 背光","assets/product-keyboard.png","accessory","限时价","",429,559,4180,156},
+    {"p6","光影 M1 微单相机","2400 万像素 · 4K 视频 · 五轴防抖","assets/product-camera.png","camera","新品","new",4299,4699,856,23},
+    {"p7","星曜 X7 标准版 智能手机","6.7 英寸护眼屏 · 大电池 · 影像增强","assets/product-phone.png","phone","直降 300","",2699,2999,1905,64},
+    {"p8","静界 Lite 真无线蓝牙耳机","轻盈入耳 · 低延迟 · 通话降噪","assets/product-headphones.png","audio","新人价","",399,499,6210,320}
 };
 #define PRODUCT_COUNT ((int)(sizeof(PRODUCTS) / sizeof(PRODUCTS[0])))
 
@@ -100,9 +108,39 @@ static const Product *find_product(const char *id) {
 #define ITEMS_LEN 512
 #define TOKEN_LEN 64
 
+#define MAX_ADDRS  256
+#define MAX_ORDERS 512
+#define ADDR_ID_LEN 24
+#define REGION_LEN 128
+#define DETAIL_LEN 192
+#define ORDER_ID_LEN 32
+#define ORDER_TIME_LEN 32
+#define ORDER_STATUS_LEN 16
+
 typedef struct { char account[ACC_LEN]; char hash[HASH_LEN]; char name[NAME_LEN]; char phone[PHONE_LEN]; } User;
 typedef struct { char account[ACC_LEN]; char items[ITEMS_LEN]; } Cart;
 typedef struct { char token[TOKEN_LEN]; char account[ACC_LEN]; time_t exp; } Token;
+typedef struct {
+    char id[ADDR_ID_LEN];
+    char account[ACC_LEN];
+    char name[NAME_LEN];
+    char phone[PHONE_LEN];
+    char region[REGION_LEN];
+    char detail[DETAIL_LEN];
+    int  is_default;
+} Address;
+typedef struct {
+    char id[ORDER_ID_LEN];
+    char account[ACC_LEN];
+    char items[ITEMS_LEN];
+    int  total;
+    char status[ORDER_STATUS_LEN];
+    char created[ORDER_TIME_LEN];
+    char addr_name[NAME_LEN];
+    char addr_phone[PHONE_LEN];
+    char addr_region[REGION_LEN];
+    char addr_detail[DETAIL_LEN];
+} Order;
 
 static User  g_users[MAX_USERS];
 static int   g_user_count = 0;
@@ -110,6 +148,10 @@ static Cart  g_carts[MAX_CARTS];
 static int   g_cart_count = 0;
 static Token g_tokens[MAX_TOKENS];
 static int   g_token_count = 0;
+static Address g_addrs[MAX_ADDRS];
+static int   g_addr_count = 0;
+static Order g_orders[MAX_ORDERS];
+static int   g_order_count = 0;
 
 /* 与前端 hashPassword 一致的 djb2 */
 static uint32_t hash_password(const char *s) {
@@ -290,6 +332,154 @@ static void cart_change(Cart *c, const char *id, int delta) {
     save_carts();
 }
 
+/* ------------------------------ 地址与订单存储 ------------------------------ */
+
+static void clean_field(char *s) {
+    for (; *s; s++) {
+        if (*s == '|' || *s == '\n' || *s == '\r') *s = ' ';
+    }
+}
+
+static int split_pipe(char *line, char **parts, int max_parts) {
+    int n = 0;
+    char *p = line;
+    char *sep = strchr(p, '\n');
+    if (sep) *sep = 0;
+    sep = strchr(p, '\r');
+    if (sep) *sep = 0;
+    if (max_parts <= 0) return 0;
+    parts[n++] = p;
+    while (n < max_parts) {
+        sep = strchr(p, '|');
+        if (!sep) break;
+        *sep = 0;
+        p = sep + 1;
+        parts[n++] = p;
+    }
+    return n;
+}
+
+static void save_addresses(void) {
+    FILE *f = fopen("data/addresses.txt", "w");
+    int i;
+    if (!f) return;
+    for (i = 0; i < g_addr_count; i++) {
+        fprintf(f, "%s|%s|%s|%s|%s|%s|%d\n",
+            g_addrs[i].account, g_addrs[i].id, g_addrs[i].name, g_addrs[i].phone,
+            g_addrs[i].region, g_addrs[i].detail, g_addrs[i].is_default);
+    }
+    fclose(f);
+}
+
+static void load_addresses(void) {
+    FILE *f = fopen("data/addresses.txt", "r");
+    char line[1024];
+    if (!f) return;
+    while (fgets(line, sizeof line, f) && g_addr_count < MAX_ADDRS) {
+        char *parts[7];
+        Address *a;
+        if (split_pipe(line, parts, 7) < 7) continue;
+        a = &g_addrs[g_addr_count];
+        memset(a, 0, sizeof *a);
+        strncpy(a->account, parts[0], ACC_LEN - 1);
+        strncpy(a->id, parts[1], ADDR_ID_LEN - 1);
+        strncpy(a->name, parts[2], NAME_LEN - 1);
+        strncpy(a->phone, parts[3], PHONE_LEN - 1);
+        strncpy(a->region, parts[4], REGION_LEN - 1);
+        strncpy(a->detail, parts[5], DETAIL_LEN - 1);
+        a->is_default = atoi(parts[6]);
+        if (!a->id[0]) continue;
+        g_addr_count++;
+    }
+    fclose(f);
+}
+
+static void save_orders(void) {
+    FILE *f = fopen("data/orders.txt", "w");
+    int i;
+    if (!f) return;
+    for (i = 0; i < g_order_count; i++) {
+        fprintf(f, "%s|%s|%s|%d|%s|%s|%s|%s|%s|%s\n",
+            g_orders[i].account, g_orders[i].id, g_orders[i].items, g_orders[i].total,
+            g_orders[i].status, g_orders[i].created, g_orders[i].addr_name,
+            g_orders[i].addr_phone, g_orders[i].addr_region, g_orders[i].addr_detail);
+    }
+    fclose(f);
+}
+
+static void load_orders(void) {
+    FILE *f = fopen("data/orders.txt", "r");
+    char line[2048];
+    if (!f) return;
+    while (fgets(line, sizeof line, f) && g_order_count < MAX_ORDERS) {
+        char *parts[10];
+        Order *o;
+        if (split_pipe(line, parts, 10) < 10) continue;
+        o = &g_orders[g_order_count];
+        memset(o, 0, sizeof *o);
+        strncpy(o->account, parts[0], ACC_LEN - 1);
+        strncpy(o->id, parts[1], ORDER_ID_LEN - 1);
+        strncpy(o->items, parts[2], ITEMS_LEN - 1);
+        o->total = atoi(parts[3]);
+        strncpy(o->status, parts[4], ORDER_STATUS_LEN - 1);
+        strncpy(o->created, parts[5], ORDER_TIME_LEN - 1);
+        strncpy(o->addr_name, parts[6], NAME_LEN - 1);
+        strncpy(o->addr_phone, parts[7], PHONE_LEN - 1);
+        strncpy(o->addr_region, parts[8], REGION_LEN - 1);
+        strncpy(o->addr_detail, parts[9], DETAIL_LEN - 1);
+        if (!o->id[0] || !o->status[0]) continue;
+        g_order_count++;
+    }
+    fclose(f);
+}
+
+static int count_addresses(const char *account) {
+    int i, n = 0;
+    for (i = 0; i < g_addr_count; i++) {
+        if (strcmp(g_addrs[i].account, account) == 0) n++;
+    }
+    return n;
+}
+
+static Address *find_address(const char *account, const char *id) {
+    int i;
+    if (!id || !*id) return NULL;
+    for (i = 0; i < g_addr_count; i++) {
+        if (strcmp(g_addrs[i].account, account) == 0 && strcmp(g_addrs[i].id, id) == 0) {
+            return &g_addrs[i];
+        }
+    }
+    return NULL;
+}
+
+static void set_default_address(const char *account, const char *id) {
+    int i;
+    for (i = 0; i < g_addr_count; i++) {
+        if (strcmp(g_addrs[i].account, account) == 0) {
+            g_addrs[i].is_default = (strcmp(g_addrs[i].id, id) == 0) ? 1 : 0;
+        }
+    }
+    save_addresses();
+}
+
+static void ensure_default_address(const char *account) {
+    int i, has_default = 0, first = -1;
+    for (i = 0; i < g_addr_count; i++) {
+        if (strcmp(g_addrs[i].account, account) != 0) continue;
+        if (first < 0) first = i;
+        if (g_addrs[i].is_default) has_default = 1;
+    }
+    if (!has_default && first >= 0) set_default_address(account, g_addrs[first].id);
+}
+
+static void remove_address(Address *a) {
+    int idx = (int)(a - g_addrs);
+    if (idx < 0 || idx >= g_addr_count) return;
+    memmove(&g_addrs[idx], &g_addrs[idx + 1], (size_t)(g_addr_count - idx - 1) * sizeof(Address));
+    g_addr_count--;
+    save_addresses();
+}
+
 /* ------------------------------ JSON 工具 ------------------------------ */
 
 static const char *skip_ws(const char *p) {
@@ -463,27 +653,115 @@ static const char *query_value(const Request *req, const char *key) {
 
 /* ------------------------------ 路由处理 ------------------------------ */
 
+static size_t output_product_obj(const Product *p, char *out, size_t cap) {
+    char name[256], desc[256], image[256], badge[128], btype[64], cat[64];
+    json_escape(p->name, name, sizeof name);
+    json_escape(p->desc, desc, sizeof desc);
+    json_escape(p->image, image, sizeof image);
+    json_escape(p->badge, badge, sizeof badge);
+    json_escape(p->badge_type, btype, sizeof btype);
+    json_escape(p->category, cat, sizeof cat);
+    return (size_t)snprintf(out, cap,
+        "{\"id\":\"%s\",\"name\":\"%s\",\"desc\":\"%s\",\"image\":\"%s\","
+        "\"category\":\"%s\",\"badge\":\"%s\",\"badgeType\":\"%s\","
+        "\"price\":%d,\"oldPrice\":%d,\"sales\":%d,\"stock\":%d}",
+        p->id, name, desc, image, cat, badge, btype,
+        p->price, p->old_price, p->sales, p->stock);
+}
+
 static void output_products(char *out, size_t cap) {
     size_t n = 0;
     int i;
     n += (size_t)snprintf(out + n, cap - n, "{\"products\":[");
     for (i = 0; i < PRODUCT_COUNT; i++) {
-        const Product *p = &PRODUCTS[i];
-        char name[256], desc[256], image[256], badge[128], btype[64], cat[64];
-        json_escape(p->name, name, sizeof name);
-        json_escape(p->desc, desc, sizeof desc);
-        json_escape(p->image, image, sizeof image);
-        json_escape(p->badge, badge, sizeof badge);
-        json_escape(p->badge_type, btype, sizeof btype);
-        json_escape(p->category, cat, sizeof cat);
-        n += (size_t)snprintf(out + n, cap - n,
-            "%s{\"id\":\"%s\",\"name\":\"%s\",\"desc\":\"%s\",\"image\":\"%s\","
-            "\"category\":\"%s\",\"badge\":\"%s\",\"badgeType\":\"%s\","
-            "\"price\":%d,\"oldPrice\":%d,\"sales\":%d}",
-            i ? "," : "", p->id, name, desc, image, cat, badge, btype,
-            p->price, p->old_price, p->sales);
+        if (i) n += (size_t)snprintf(out + n, cap - n, ",");
+        n += output_product_obj(&PRODUCTS[i], out + n, cap - n);
     }
     snprintf(out + n, cap - n, "]}");
+}
+
+static size_t output_address_obj(const Address *a, char *out, size_t cap) {
+    char name[192], phone[96], region[288], detail[448];
+    json_escape(a->name, name, sizeof name);
+    json_escape(a->phone, phone, sizeof phone);
+    json_escape(a->region, region, sizeof region);
+    json_escape(a->detail, detail, sizeof detail);
+    return (size_t)snprintf(out, cap,
+        "{\"id\":\"%s\",\"name\":\"%s\",\"phone\":\"%s\",\"region\":\"%s\",\"detail\":\"%s\",\"isDefault\":%d}",
+        a->id, name, phone, region, detail, a->is_default);
+}
+
+static void output_addresses(sock_t s, const char *account) {
+    static char out[65536];
+    size_t n = 0;
+    int i, first = 1;
+    n += (size_t)snprintf(out + n, sizeof out - n, "{\"addresses\":[");
+    for (i = 0; i < g_addr_count; i++) {
+        if (strcmp(g_addrs[i].account, account) != 0) continue;
+        if (!first) n += (size_t)snprintf(out + n, sizeof out - n, ",");
+        first = 0;
+        n += output_address_obj(&g_addrs[i], out + n, sizeof out - n);
+    }
+    snprintf(out + n, sizeof out - n, "]}");
+    respond_json(s, 200, "OK", out);
+}
+
+static size_t output_order_obj(const Order *o, char *out, size_t cap) {
+    size_t n = 0;
+    int count = 0, first = 1;
+    char an[192], ap[96], ar[288], ad[448];
+    const char *p = o->items;
+    json_escape(o->addr_name, an, sizeof an);
+    json_escape(o->addr_phone, ap, sizeof ap);
+    json_escape(o->addr_region, ar, sizeof ar);
+    json_escape(o->addr_detail, ad, sizeof ad);
+    n += (size_t)snprintf(out + n, cap - n,
+        "{\"id\":\"%s\",\"status\":\"%s\",\"createdAt\":\"%s\",\"total\":%d,\"items\":[",
+        o->id, o->status, o->created, o->total);
+    while (*p) {
+        char pid[32] = {0};
+        int qty = 0;
+        const char *comma = strchr(p, ',');
+        char seg[64];
+        size_t seg_len = comma ? (size_t)(comma - p) : strlen(p);
+        if (seg_len >= sizeof seg) seg_len = sizeof seg - 1;
+        memcpy(seg, p, seg_len); seg[seg_len] = 0;
+        if (sscanf(seg, "%31[^:]:%d", pid, &qty) == 2) {
+            const Product *prod = find_product(pid);
+            if (prod && qty > 0) {
+                char nm[256], im[256];
+                json_escape(prod->name, nm, sizeof nm);
+                json_escape(prod->image, im, sizeof im);
+                if (!first) n += (size_t)snprintf(out + n, cap - n, ",");
+                first = 0;
+                n += (size_t)snprintf(out + n, cap - n,
+                    "{\"id\":\"%s\",\"name\":\"%s\",\"price\":%d,\"image\":\"%s\",\"qty\":%d}",
+                    prod->id, nm, prod->price, im, qty);
+                count += qty;
+            }
+        }
+        if (!comma) break;
+        p = comma + 1;
+    }
+    n += (size_t)snprintf(out + n, cap - n,
+        "],\"count\":%d,\"address\":{\"name\":\"%s\",\"phone\":\"%s\",\"region\":\"%s\",\"detail\":\"%s\"}}",
+        count, an, ap, ar, ad);
+    return n;
+}
+
+static void output_orders(sock_t s, const char *account) {
+    static char out[131072];
+    size_t n = 0;
+    int i, first = 1;
+    n += (size_t)snprintf(out + n, sizeof out - n, "{\"orders\":[");
+    for (i = g_order_count - 1; i >= 0; i--) {
+        if (strcmp(g_orders[i].account, account) != 0) continue;
+        if (!first) n += (size_t)snprintf(out + n, sizeof out - n, ",");
+        first = 0;
+        n += output_order_obj(&g_orders[i], out + n, sizeof out - n);
+    }
+    snprintf(out + n, sizeof out - n, "]}");
+    respond_json(s, 200, "OK", out);
 }
 
 static void output_user(const User *u, char *out, size_t cap) {
@@ -557,6 +835,23 @@ static void handle_client(sock_t s) {
         static char out[16384];
         output_products(out, sizeof out);
         respond_json(s, 200, "OK", out);
+        return;
+    }
+
+    if (strcmp(req.path, "/api/product") == 0 && strcmp(req.method, "GET") == 0) {
+        const char *id = query_value(&req, "id");
+        const Product *p = (id && *id) ? find_product(id) : NULL;
+        if (!p) {
+            respond_json(s, 404, "Not Found", "{\"error\":\"product not found\"}");
+            return;
+        }
+        {
+            char obj[1024];
+            char out[1200];
+            output_product_obj(p, obj, sizeof obj);
+            snprintf(out, sizeof out, "{\"product\":%s}", obj);
+            respond_json(s, 200, "OK", out);
+        }
         return;
     }
 
@@ -654,9 +949,267 @@ static void handle_client(sock_t s) {
         }
     }
 
+    if (strcmp(req.path, "/api/addresses") == 0) {
+        Token *t = find_token(req.auth);
+        if (!t) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
+
+        if (strcmp(req.method, "GET") == 0) {
+            output_addresses(s, t->account);
+            return;
+        }
+        if (strcmp(req.method, "POST") == 0) {
+            char id[ADDR_ID_LEN] = {0}, name[NAME_LEN] = {0}, phone[PHONE_LEN] = {0};
+            char region[REGION_LEN] = {0}, detail[DETAIL_LEN] = {0};
+            int is_default = 0;
+            Address *a = NULL;
+            int has_id;
+            if (!json_get_string(req.body, "name", name, sizeof name) ||
+                !json_get_string(req.body, "phone", phone, sizeof phone) ||
+                !json_get_string(req.body, "region", region, sizeof region) ||
+                !json_get_string(req.body, "detail", detail, sizeof detail) ||
+                !name[0] || strlen(phone) < 6 || !region[0] || !detail[0]) {
+                respond_json(s, 400, "Bad Request", "{\"error\":\"请完整填写收货人、手机号、所在地区和详细地址\"}");
+                return;
+            }
+            clean_field(name); clean_field(phone); clean_field(region); clean_field(detail);
+            json_get_int(req.body, "isDefault", &is_default);
+            has_id = json_get_string(req.body, "id", id, sizeof id);
+            if (has_id && id[0]) {
+                a = find_address(t->account, id);
+                if (!a) { respond_json(s, 404, "Not Found", "{\"error\":\"收货地址不存在\"}"); return; }
+            } else {
+                a = NULL;
+                if (count_addresses(t->account) >= 20) {
+                    respond_json(s, 400, "Bad Request", "{\"error\":\"最多保存 20 个收货地址\"}");
+                    return;
+                }
+            }
+            if (!a) {
+                int guard = 0;
+                char new_id[ADDR_ID_LEN];
+                if (g_addr_count >= MAX_ADDRS) {
+                    respond_json(s, 503, "Service Unavailable", "{\"error\":\"地址数量已达上限\"}");
+                    return;
+                }
+                do {
+                    snprintf(new_id, sizeof new_id, "a%x%03x", (unsigned)time(NULL), (unsigned)(rand() & 0xfff));
+                } while (find_address(t->account, new_id) && ++guard < 20);
+                a = &g_addrs[g_addr_count++];
+                memset(a, 0, sizeof *a);
+                strncpy(a->account, t->account, ACC_LEN - 1);
+                strncpy(a->id, new_id, ADDR_ID_LEN - 1);
+                a->is_default = (is_default || count_addresses(t->account) == 1) ? 1 : 0;
+            } else if (is_default) {
+                a->is_default = 1;
+            }
+            strncpy(a->name, name, NAME_LEN - 1); a->name[NAME_LEN - 1] = 0;
+            strncpy(a->phone, phone, PHONE_LEN - 1); a->phone[PHONE_LEN - 1] = 0;
+            strncpy(a->region, region, REGION_LEN - 1); a->region[REGION_LEN - 1] = 0;
+            strncpy(a->detail, detail, DETAIL_LEN - 1); a->detail[DETAIL_LEN - 1] = 0;
+            if (a->is_default) {
+                char keep_id[ADDR_ID_LEN];
+                strncpy(keep_id, a->id, ADDR_ID_LEN - 1);
+                keep_id[ADDR_ID_LEN - 1] = 0;
+                set_default_address(t->account, keep_id);
+            } else {
+                save_addresses();
+            }
+            output_addresses(s, t->account);
+            return;
+        }
+        if (strcmp(req.method, "DELETE") == 0) {
+            const char *id = query_value(&req, "id");
+            Address *a = find_address(t->account, id);
+            int was_default;
+            if (!a) { respond_json(s, 404, "Not Found", "{\"error\":\"收货地址不存在\"}"); return; }
+            was_default = a->is_default;
+            remove_address(a);
+            if (was_default) ensure_default_address(t->account);
+            output_addresses(s, t->account);
+            return;
+        }
+    }
+
+    if (strcmp(req.path, "/api/addresses/default") == 0 && strcmp(req.method, "POST") == 0) {
+        Token *t = find_token(req.auth);
+        char id[ADDR_ID_LEN] = {0};
+        if (!t) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
+        if (!json_get_string(req.body, "id", id, sizeof id) || !find_address(t->account, id)) {
+            respond_json(s, 404, "Not Found", "{\"error\":\"收货地址不存在\"}");
+            return;
+        }
+        set_default_address(t->account, id);
+        output_addresses(s, t->account);
+        return;
+    }
+
+    if (strcmp(req.path, "/api/orders") == 0 && strcmp(req.method, "GET") == 0) {
+        Token *t = find_token(req.auth);
+        if (!t) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
+        output_orders(s, t->account);
+        return;
+    }
+
+    if (strcmp(req.path, "/api/orders/action") == 0 && strcmp(req.method, "POST") == 0) {
+        Token *t = find_token(req.auth);
+        char id[ORDER_ID_LEN] = {0}, action[16] = {0};
+        Order *o = NULL;
+        int i;
+        if (!t) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
+        if (!json_get_string(req.body, "id", id, sizeof id) ||
+            !json_get_string(req.body, "action", action, sizeof action)) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"参数错误\"}");
+            return;
+        }
+        for (i = 0; i < g_order_count; i++) {
+            if (strcmp(g_orders[i].account, t->account) == 0 && strcmp(g_orders[i].id, id) == 0) {
+                o = &g_orders[i];
+                break;
+            }
+        }
+        if (!o) { respond_json(s, 404, "Not Found", "{\"error\":\"订单不存在\"}"); return; }
+        if (strcmp(action, "ship") == 0 && strcmp(o->status, "pending") == 0) {
+            strcpy(o->status, "shipped");
+        } else if (strcmp(action, "receive") == 0 && strcmp(o->status, "shipped") == 0) {
+            strcpy(o->status, "done");
+        } else if (strcmp(action, "cancel") == 0 && strcmp(o->status, "pending") == 0) {
+            strcpy(o->status, "cancelled");
+        } else {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"当前订单状态不可执行该操作\"}");
+            return;
+        }
+        save_orders();
+        output_orders(s, t->account);
+        return;
+    }
+
     if (strcmp(req.path, "/api/checkout") == 0 && strcmp(req.method, "POST") == 0) {
-        if (!find_token(req.auth)) { respond_json(s, 401, "Unauthorized", "{\"error\":\"not logged in\"}"); return; }
-        respond_json(s, 200, "OK", "{\"ok\":true,\"message\":\"demo site: no real payment\"}");
+        Token *t = find_token(req.auth);
+        char address_id[ADDR_ID_LEN] = {0};
+        char item_id[32] = {0};
+        char items_buf[ITEMS_LEN] = {0};
+        int qty = 0, direct = 0, total = 0, i;
+        Address *addr;
+        Cart *c;
+        Order *o;
+        time_t now;
+        struct tm *lt;
+        if (!t) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录\"}"); return; }
+        if (!json_get_string(req.body, "addressId", address_id, sizeof address_id)) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"请选择收货地址\"}");
+            return;
+        }
+        addr = find_address(t->account, address_id);
+        if (!addr) { respond_json(s, 400, "Bad Request", "{\"error\":\"收货地址不存在，请重新选择\"}"); return; }
+
+        direct = json_get_string(req.body, "itemId", item_id, sizeof item_id) && item_id[0];
+        c = get_cart(t->account, 0);
+        if (direct) {
+            const Product *p = find_product(item_id);
+            if (!p) { respond_json(s, 400, "Bad Request", "{\"error\":\"商品不存在\"}"); return; }
+            if (!json_get_int(req.body, "qty", &qty) || qty <= 0) qty = 1;
+            if (qty > 99) qty = 99;
+            if (qty > p->stock) { respond_json(s, 400, "Bad Request", "{\"error\":\"库存不足\"}"); return; }
+            snprintf(items_buf, sizeof items_buf, "%s:%d", p->id, qty);
+        } else {
+            const char *p;
+            if (!c || !c->items[0]) {
+                respond_json(s, 400, "Bad Request", "{\"error\":\"购物车是空的\"}");
+                return;
+            }
+            p = c->items;
+            while (*p) {
+                char pid[32] = {0};
+                int q = 0;
+                const char *comma = strchr(p, ',');
+                char seg[64];
+                size_t seg_len = comma ? (size_t)(comma - p) : strlen(p);
+                const Product *prod;
+                if (seg_len >= sizeof seg) seg_len = sizeof seg - 1;
+                memcpy(seg, p, seg_len); seg[seg_len] = 0;
+                if (sscanf(seg, "%31[^:]:%d", pid, &q) == 2) {
+                    prod = find_product(pid);
+                    if (prod && q > prod->stock) {
+                        char msg[256];
+                        snprintf(msg, sizeof msg, "{\"error\":\"%s 库存不足（仅剩 %d 件）\"}", prod->name, prod->stock);
+                        respond_json(s, 400, "Bad Request", msg);
+                        return;
+                    }
+                }
+                if (!comma) break;
+                p = comma + 1;
+            }
+            strncpy(items_buf, c->items, sizeof items_buf - 1);
+        }
+
+        {
+            const char *p = items_buf;
+            while (*p) {
+                char pid[32] = {0};
+                int q = 0;
+                const char *comma = strchr(p, ',');
+                char seg[64];
+                size_t seg_len = comma ? (size_t)(comma - p) : strlen(p);
+                const Product *prod;
+                if (seg_len >= sizeof seg) seg_len = sizeof seg - 1;
+                memcpy(seg, p, seg_len); seg[seg_len] = 0;
+                if (sscanf(seg, "%31[^:]:%d", pid, &q) == 2) {
+                    prod = find_product(pid);
+                    if (prod && q > 0) total += prod->price * q;
+                }
+                if (!comma) break;
+                p = comma + 1;
+            }
+        }
+        if (total <= 0) { respond_json(s, 400, "Bad Request", "{\"error\":\"订单金额异常\"}"); return; }
+        if (g_order_count >= MAX_ORDERS) {
+            respond_json(s, 503, "Service Unavailable", "{\"error\":\"订单数量已达上限\"}");
+            return;
+        }
+
+        now = time(NULL);
+        lt = localtime(&now);
+        o = &g_orders[g_order_count];
+        memset(o, 0, sizeof *o);
+        {
+            char ts[24], suffix[8];
+            int guard = 0;
+            strftime(ts, sizeof ts, "%y%m%d%H%M%S", lt);
+            do {
+                snprintf(suffix, sizeof suffix, "%02X", (unsigned)(rand() & 0xFF));
+                snprintf(o->id, sizeof o->id, "GS%s%s", ts, suffix);
+                i = 0;
+                {
+                    int k;
+                    for (k = 0; k < g_order_count; k++) {
+                        if (strcmp(g_orders[k].id, o->id) == 0) { i = 1; break; }
+                    }
+                }
+            } while (i && ++guard < 50);
+        }
+        strftime(o->created, sizeof o->created, "%Y-%m-%d %H:%M:%S", lt);
+        strncpy(o->account, t->account, ACC_LEN - 1);
+        strncpy(o->items, items_buf, ITEMS_LEN - 1);
+        o->total = total;
+        strcpy(o->status, "pending");
+        strncpy(o->addr_name, addr->name, NAME_LEN - 1);
+        strncpy(o->addr_phone, addr->phone, PHONE_LEN - 1);
+        strncpy(o->addr_region, addr->region, REGION_LEN - 1);
+        strncpy(o->addr_detail, addr->detail, DETAIL_LEN - 1);
+        g_order_count++;
+        save_orders();
+
+        if (!direct && c) {
+            c->items[0] = 0;
+            save_carts();
+        }
+        {
+            char obj[4096];
+            char out[4600];
+            output_order_obj(o, obj, sizeof obj);
+            snprintf(out, sizeof out, "{\"ok\":true,\"order\":%s}", obj);
+            respond_json(s, 200, "OK", out);
+        }
         return;
     }
 
@@ -686,6 +1239,20 @@ int main(int argc, char **argv) {
     srand((unsigned)time(NULL));
     load_users();
     load_carts();
+    load_addresses();
+    load_orders();
+    if (g_addr_count == 0 && find_user("demo")) {
+        Address *a = &g_addrs[g_addr_count++];
+        memset(a, 0, sizeof *a);
+        strcpy(a->account, "demo");
+        strcpy(a->id, "a-demo-001");
+        strcpy(a->name, "体验用户");
+        strcpy(a->phone, "13800000000");
+        strcpy(a->region, "广东省深圳市南山区");
+        strcpy(a->detail, "科技园南路 88 号 3 栋 501");
+        a->is_default = 1;
+        save_addresses();
+    }
 
     listen_fd = socket(AF_INET, SOCK_STREAM, 0);
 #ifdef _WIN32
@@ -708,7 +1275,7 @@ int main(int argc, char **argv) {
     if (listen(listen_fd, 16) != 0) return 4;
 
     printf("Geek Select C API listening on http://%s:%d\n", host, port);
-    printf("Allowed frontend origin: https://dlp-sys.github.io/e_commerce_website-src/\n");
+    printf("Allowed frontend origin: https://haole257.github.io/e_commerce_website-src/\n");
     fflush(stdout);
 
     while (1) {

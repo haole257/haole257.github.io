@@ -55,6 +55,7 @@
           <div class="user-dropdown" id="userDropdown">
             <div class="dropdown-head"><strong id="dropdownName">欢迎回来</strong><span id="dropdownPhone">—</span></div>
             <button data-action="orders">我的订单</button>
+            <button data-action="addresses">收货地址</button>
             <button data-action="coupons">我的优惠券</button>
             <button data-action="logout" class="danger">退出登录</button>
           </div>
@@ -290,6 +291,74 @@
         <button class="btn btn-primary btn-block" id="checkoutBtn">去结算</button>
       </div>
     </aside>
+  </div>
+
+  <!-- 商品详情弹窗 -->
+  <div class="modal-overlay hidden" id="detailOverlay">
+    <div class="panel-modal detail-modal" role="dialog" aria-modal="true" aria-label="商品详情">
+      <button class="modal-close" id="detailClose" aria-label="关闭">&times;</button>
+      <div class="detail-grid" id="detailBody"></div>
+    </div>
+  </div>
+
+  <!-- 确认订单弹窗 -->
+  <div class="modal-overlay hidden" id="checkoutOverlay">
+    <div class="panel-modal checkout-modal" role="dialog" aria-modal="true" aria-label="确认订单">
+      <button class="modal-close" id="checkoutClose" aria-label="关闭">&times;</button>
+      <h2 class="panel-title">确认订单</h2>
+      <div class="checkout-scroll">
+        <div class="checkout-section">
+          <div class="checkout-section-head"><h3>收货地址</h3><button type="button" class="link-btn" id="checkoutManageAddr">管理地址</button></div>
+          <div class="address-list" id="checkoutAddresses"></div>
+        </div>
+        <div class="checkout-section">
+          <div class="checkout-section-head"><h3>商品清单</h3><span class="muted" id="checkoutCount"></span></div>
+          <div class="checkout-items" id="checkoutItems"></div>
+        </div>
+      </div>
+      <div class="checkout-foot">
+        <div class="checkout-amount">应付总额 <strong id="checkoutTotal">¥0</strong></div>
+        <button class="btn btn-primary btn-lg" id="submitOrderBtn">提交订单</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 收货地址管理弹窗 -->
+  <div class="modal-overlay hidden" id="addressOverlay">
+    <div class="panel-modal address-modal" role="dialog" aria-modal="true" aria-label="收货地址">
+      <button class="modal-close" id="addressClose" aria-label="关闭">&times;</button>
+      <h2 class="panel-title">收货地址</h2>
+      <div class="address-scroll">
+        <div id="addressListView">
+          <div class="address-list" id="addressList"></div>
+          <button type="button" class="btn btn-outline btn-block" id="addAddressBtn">＋ 新增收货地址</button>
+        </div>
+        <form id="addressForm" class="address-form hidden" autocomplete="off">
+          <input type="hidden" id="addrId">
+          <div class="form-row">
+            <label class="field"><span>收货人</span><input id="addrName" maxlength="20" placeholder="姓名" required></label>
+            <label class="field"><span>手机号</span><input id="addrPhone" maxlength="15" placeholder="11 位手机号" required></label>
+          </div>
+          <label class="field"><span>所在地区</span><input id="addrRegion" maxlength="60" placeholder="省 / 市 / 区" required></label>
+          <label class="field"><span>详细地址</span><input id="addrDetail" maxlength="100" placeholder="街道、门牌号、楼栋等" required></label>
+          <label class="check-line"><input type="checkbox" id="addrDefault"> 设为默认收货地址</label>
+          <p class="form-error hidden" id="addrError"></p>
+          <div class="form-actions">
+            <button type="button" class="btn btn-ghost" id="addrCancelBtn">取消</button>
+            <button type="submit" class="btn btn-primary">保存地址</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 我的订单弹窗 -->
+  <div class="modal-overlay hidden" id="ordersOverlay">
+    <div class="panel-modal orders-modal" role="dialog" aria-modal="true" aria-label="我的订单">
+      <button class="modal-close" id="ordersClose" aria-label="关闭">&times;</button>
+      <h2 class="panel-title">我的订单</h2>
+      <div class="orders-scroll" id="ordersList"></div>
+    </div>
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>

@@ -1,5 +1,5 @@
 /* 极客选品 · 前端（前后端分离版）
- * 商品、账号、购物车全部来自 C 后端 API；浏览器只保存登录 token 与优惠券状态。
+ * 商品、账号、购物车、收货地址、订单全部来自 C 后端 API；浏览器只保存登录 token 与优惠券状态。
  */
 
 (function () {
@@ -15,8 +15,23 @@
 
   let products = [];
   let cart = { items: [], total: 0, count: 0 };
+  let addresses = [];
+  let orders = [];
   let currentCategory = 'all';
   let currentQuery = '';
+
+  let detailProductId = null;
+  let detailQty = 1;
+  let checkoutMode = null;      // { type: 'cart' } 或 { type: 'direct', id, qty }
+  let checkoutAddrId = '';
+  let addressReturnTo = null;   // 'checkout' | null
+
+  const ORDER_STATUS = {
+    pending: { text: '待发货', cls: 'pending' },
+    shipped: { text: '已发货', cls: 'shipped' },
+    done: { text: '已完成', cls: 'done' },
+    cancelled: { text: '已取消', cls: 'cancelled' }
+  };
 
   /* ---------------------- 基础工具 ---------------------- */
   let toastTimer;
@@ -28,6 +43,12 @@
     toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
   }
 
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+
   function localRead(key, fallback) {
     try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : fallback; }
     catch (e) { return fallback; }
@@ -37,6 +58,11 @@
   }
   function getToken() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
   function getSession() { return localRead(SESSION_KEY, null); }
+
+  function syncBodyOverflow() {
+    const anyOpen = $$('.modal-overlay, .drawer-overlay').some((el) => !el.classList.contains('hidden'));
+    document.body.style.overflow = anyOpen ? 'hidden' : '';
+  }
 
   /* ---------------------- API 客户端 ---------------------- */
   async function api(path, options) {
@@ -95,6 +121,13 @@
     { id: 'p8', progress: 86 }
   ];
 
+  function catName(id) {
+    return (CATEGORIES.find((c) => c.id === id) || {}).name || '数码好物';
+  }
+  function findProduct(id) {
+    return products.find((p) => p.id === id);
+  }
+
   function renderCategories() {
     $('#categoryGrid').innerHTML = CATEGORIES.map((c) => `
       <button class="category-card" data-category="${c.id}">
@@ -108,8 +141,8 @@
     const q = currentQuery.trim().toLowerCase();
     return products.filter((p) => {
       const categoryOk = currentCategory === 'all' || p.category === currentCategory;
-      const catName = (CATEGORIES.find((c) => c.id === p.category) || {}).name || '';
-      const queryOk = !q || (p.name + p.desc + catName).toLowerCase().includes(q);
+      const cname = catName(p.category);
+      const queryOk = !q || (p.name + p.desc + cname).toLowerCase().includes(q);
       return categoryOk && queryOk;
     });
   }
@@ -117,13 +150,13 @@
   function renderProducts() {
     const list = getVisibleProducts();
     $('#productGrid').innerHTML = list.map((p) => `
-      <article class="product-card">
+      <article class="product-card" data-id="${p.id}" tabindex="0" aria-label="${esc(p.name)}">
         <div class="product-media">
           <img src="${p.image}" alt="${p.name}" loading="lazy">
           ${p.badge ? `<span class="product-badge ${p.badgeType || ''}">${p.badge}</span>` : ''}
         </div>
         <div class="product-body">
-          <span class="product-cat">${(CATEGORIES.find((c) => c.id === p.category) || {}).name || '数码好物'}</span>
+          <span class="product-cat">${catName(p.category)}</span>
           <h3 class="product-name" title="${p.name}">${p.name}</h3>
           <p class="product-desc" title="${p.desc}">${p.desc}</p>
           <div class="product-meta">
@@ -149,6 +182,82 @@
     $$('.filter-chip').forEach((btn) => btn.classList.toggle('active', btn.dataset.category === id));
     renderProducts();
     $('#products').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  /* ---------------------- 商品详情弹窗 ---------------------- */
+  function renderDetail(p) {
+    const maxQty = Math.max(1, Math.min(99, Number(p.stock) || 99));
+    if (detailQty > maxQty) detailQty = maxQty;
+    const stock = Number(p.stock);
+    const stockText = isFinite(stock) && stock > 0 ? ('库存 ' + stock + ' 件') : '库存紧张';
+    const lowStock = isFinite(stock) && stock <= 20;
+    $('#detailBody').innerHTML = `
+      <div class="detail-media">
+        <img src="${p.image}" alt="${esc(p.name)}">
+        ${p.badge ? `<span class="product-badge ${p.badgeType || ''}">${esc(p.badge)}</span>` : ''}
+      </div>
+      <div class="detail-info">
+        <span class="product-cat">${catName(p.category)}</span>
+        <h2 class="detail-name">${esc(p.name)}</h2>
+        <p class="detail-desc">${esc(p.desc)}</p>
+        <div class="detail-price-row">
+          <span class="price detail-price"><small>¥</small>${Number(p.price).toLocaleString('zh-CN')}</span>
+          <span class="price-old">${money(p.oldPrice)}</span>
+          <span class="detail-sales">已售 ${p.sales} 件</span>
+        </div>
+        <div class="detail-meta">
+          <span class="stock-pill ${lowStock ? 'low' : ''}">${stockText}</span>
+          <span class="muted">支持 7 天无理由退换 · 顺丰包邮</span>
+        </div>
+        <div class="detail-qty">
+          <span class="detail-label">数量</span>
+          <div class="stepper">
+            <button type="button" data-detail-act="minus" aria-label="减少数量">−</button>
+            <b id="detailQtyNum">${detailQty}</b>
+            <button type="button" data-detail-act="plus" aria-label="增加数量">+</button>
+          </div>
+          <span class="muted" id="detailSubtotal">小计 ${money(Number(p.price) * detailQty)}</span>
+        </div>
+        <div class="detail-actions">
+          <button type="button" class="btn btn-outline btn-lg" data-detail-act="add">加入购物车</button>
+          <button type="button" class="btn btn-primary btn-lg" data-detail-act="buy">立即购买</button>
+        </div>
+        <ul class="detail-perks">
+          <li>正品保障 · 官方授权</li>
+          <li>当日下单 · 次日送达</li>
+          <li>7 天无理由退换</li>
+        </ul>
+      </div>`;
+  }
+
+  function updateDetailQty(p) {
+    const num = $('#detailQtyNum');
+    const sub = $('#detailSubtotal');
+    if (num) num.textContent = detailQty;
+    if (sub) sub.textContent = '小计 ' + money(Number(p.price) * detailQty);
+  }
+
+  async function openDetail(id) {
+    const local = findProduct(id);
+    if (!local) return;
+    detailProductId = id;
+    detailQty = 1;
+    renderDetail(local);
+    $('#detailOverlay').classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    try {
+      const data = await api('/api/product?id=' + encodeURIComponent(id));
+      if (data.product && detailProductId === id) {
+        Object.assign(local, data.product);
+        renderDetail(local);
+      }
+    } catch (e) { /* 拉取失败时沿用列表中的商品数据 */ }
+  }
+
+  function closeDetail() {
+    $('#detailOverlay').classList.add('hidden');
+    detailProductId = null;
+    syncBodyOverflow();
   }
 
   /* ---------------------- 轮播与倒计时 ---------------------- */
@@ -200,7 +309,7 @@
     $('#flashGrid').innerHTML = FLASH_ITEMS.map((f) => {
       const p = products.find((item) => item.id === f.id);
       if (!p) return '';
-      return `<div class="flash-item">
+      return `<div class="flash-item" data-id="${p.id}" role="button" tabindex="0" title="查看详情">
         <div class="flash-media"><img src="${p.image}" alt="${p.name}"></div>
         <div class="flash-info">
           <h4 title="${p.name}">${p.name}</h4>
@@ -282,7 +391,305 @@
   }
 
   function openDrawer() { renderCart(); $('#drawerOverlay').classList.remove('hidden'); document.body.style.overflow = 'hidden'; }
-  function closeDrawer() { $('#drawerOverlay').classList.add('hidden'); document.body.style.overflow = ''; }
+  function closeDrawer() { $('#drawerOverlay').classList.add('hidden'); syncBodyOverflow(); }
+
+  /* ---------------------- 收货地址（后端） ---------------------- */
+  async function loadAddresses() {
+    if (!getToken()) { addresses = []; return addresses; }
+    try {
+      const data = await api('/api/addresses', { auth: true });
+      addresses = data.addresses || [];
+    } catch (e) { toast(e.message); }
+    return addresses;
+  }
+
+  function renderAddressList() {
+    const box = $('#addressList');
+    if (!addresses.length) {
+      box.innerHTML = '<div class="mini-empty">还没有收货地址，点击下方按钮新增一个吧</div>';
+      return;
+    }
+    box.innerHTML = addresses.map((a) => `
+      <div class="address-card ${a.isDefault ? 'active' : ''}" data-id="${esc(a.id)}">
+        <div class="address-card-main">
+          <div class="address-card-top">
+            <strong>${esc(a.name)}</strong><span>${esc(a.phone)}</span>
+            ${a.isDefault ? '<em class="tag-default">默认</em>' : ''}
+          </div>
+          <p>${esc(a.region)} ${esc(a.detail)}</p>
+        </div>
+        <div class="address-card-actions">
+          ${a.isDefault ? '' : `<button type="button" class="link-btn" data-addr-act="default" data-id="${esc(a.id)}">设为默认</button>`}
+          <button type="button" class="link-btn" data-addr-act="edit" data-id="${esc(a.id)}">编辑</button>
+          <button type="button" class="link-btn danger" data-addr-act="delete" data-id="${esc(a.id)}">删除</button>
+        </div>
+      </div>`).join('');
+  }
+
+  function openAddressForm(addr) {
+    $('#addrId').value = addr ? addr.id : '';
+    $('#addrName').value = addr ? addr.name : '';
+    $('#addrPhone').value = addr ? addr.phone : '';
+    $('#addrRegion').value = addr ? addr.region : '';
+    $('#addrDetail').value = addr ? addr.detail : '';
+    $('#addrDefault').checked = addr ? !!addr.isDefault : addresses.length === 0;
+    $('#addrError').classList.add('hidden');
+    $('#addressListView').classList.add('hidden');
+    $('#addressForm').classList.remove('hidden');
+    setTimeout(() => $('#addrName').focus(), 60);
+  }
+
+  function closeAddressForm() {
+    $('#addressForm').classList.add('hidden');
+    $('#addressListView').classList.remove('hidden');
+  }
+
+  async function openAddresses(returnTo, startWithForm) {
+    addressReturnTo = returnTo || null;
+    $('#addressOverlay').classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    closeAddressForm();
+    $('#addressList').innerHTML = '<div class="mini-empty">正在加载地址…</div>';
+    await loadAddresses();
+    renderAddressList();
+    if (startWithForm) openAddressForm(null);
+  }
+
+  function closeAddresses() {
+    $('#addressOverlay').classList.add('hidden');
+    closeAddressForm();
+    syncBodyOverflow();
+    if (addressReturnTo === 'checkout') renderCheckoutAddresses();
+    addressReturnTo = null;
+  }
+
+  async function submitAddress(e) {
+    e.preventDefault();
+    const err = $('#addrError');
+    const id = $('#addrId').value;
+    const name = $('#addrName').value.trim();
+    const phone = $('#addrPhone').value.trim();
+    const region = $('#addrRegion').value.trim();
+    const detail = $('#addrDetail').value.trim();
+    const isDefault = $('#addrDefault').checked ? 1 : 0;
+    if (!name || !region || !detail) {
+      err.textContent = '请完整填写收货人、所在地区和详细地址';
+      err.classList.remove('hidden');
+      return;
+    }
+    if (!/^[\d+\-\s]{6,}$/.test(phone)) {
+      err.textContent = '请填写正确的手机号';
+      err.classList.remove('hidden');
+      return;
+    }
+    try {
+      const body = { name: name, phone: phone, region: region, detail: detail, isDefault: isDefault };
+      if (id) body.id = id;
+      const data = await api('/api/addresses', { method: 'POST', auth: true, body: body });
+      addresses = data.addresses || [];
+      closeAddressForm();
+      renderAddressList();
+      if (addressReturnTo === 'checkout') {
+        const def = addresses.find((a) => a.isDefault) || addresses[0];
+        if (def && !addresses.some((a) => a.id === checkoutAddrId)) checkoutAddrId = def.id;
+        renderCheckoutAddresses();
+      }
+      toast('收货地址已保存');
+    } catch (error) {
+      err.textContent = error.message || '保存失败';
+      err.classList.remove('hidden');
+    }
+  }
+
+  async function addressAction(act, id) {
+    if (act === 'edit') {
+      const addr = addresses.find((a) => a.id === id);
+      if (addr) openAddressForm(addr);
+      return;
+    }
+    try {
+      if (act === 'default') {
+        const data = await api('/api/addresses/default', { method: 'POST', auth: true, body: { id: id } });
+        addresses = data.addresses || [];
+        renderAddressList();
+        if (addressReturnTo === 'checkout') { checkoutAddrId = id; renderCheckoutAddresses(); }
+        toast('已设为默认地址');
+      } else if (act === 'delete') {
+        if (!window.confirm('确定删除这个收货地址吗？')) return;
+        const data = await api('/api/addresses?id=' + encodeURIComponent(id), { method: 'DELETE', auth: true });
+        addresses = data.addresses || [];
+        renderAddressList();
+        if (addressReturnTo === 'checkout') {
+          if (!addresses.some((a) => a.id === checkoutAddrId)) checkoutAddrId = '';
+          renderCheckoutAddresses();
+        }
+        toast('收货地址已删除');
+      }
+    } catch (e) { toast(e.message); }
+  }
+
+  /* ---------------------- 确认订单 ---------------------- */
+  function checkoutItems() {
+    if (!checkoutMode) return [];
+    if (checkoutMode.type === 'direct') {
+      const p = findProduct(checkoutMode.id);
+      return p ? [{ id: p.id, name: p.name, price: p.price, image: p.image, qty: checkoutMode.qty }] : [];
+    }
+    return (cart.items || []).map((it) => ({ id: it.id, name: it.name, price: it.price, image: it.image, qty: it.qty }));
+  }
+
+  function renderCheckoutItems() {
+    const items = checkoutItems();
+    const total = items.reduce((sum, it) => sum + it.price * it.qty, 0);
+    const count = items.reduce((sum, it) => sum + it.qty, 0);
+    $('#checkoutItems').innerHTML = items.length ? items.map((it) => `
+      <div class="checkout-item">
+        <img src="${it.image}" alt="">
+        <div class="checkout-item-info">
+          <strong>${esc(it.name)}</strong>
+          <span class="muted">¥${Number(it.price).toLocaleString('zh-CN')} × ${it.qty}</span>
+        </div>
+        <b>${money(it.price * it.qty)}</b>
+      </div>`).join('') : '<div class="mini-empty">没有可结算的商品</div>';
+    $('#checkoutCount').textContent = '共 ' + count + ' 件';
+    $('#checkoutTotal').textContent = money(total);
+  }
+
+  function renderCheckoutAddresses() {
+    const box = $('#checkoutAddresses');
+    if (!addresses.length) {
+      checkoutAddrId = '';
+      box.innerHTML = '<div class="mini-empty">还没有收货地址，请先新增一个 <button type="button" class="btn btn-outline btn-sm" id="checkoutAddAddr">新增地址</button></div>';
+      return;
+    }
+    if (!addresses.some((a) => a.id === checkoutAddrId)) {
+      const def = addresses.find((a) => a.isDefault) || addresses[0];
+      checkoutAddrId = def.id;
+    }
+    box.innerHTML = addresses.map((a) => `
+      <label class="address-option ${a.id === checkoutAddrId ? 'active' : ''}" data-id="${esc(a.id)}">
+        <input type="radio" name="checkoutAddr" value="${esc(a.id)}" ${a.id === checkoutAddrId ? 'checked' : ''}>
+        <div class="address-option-info">
+          <div class="address-card-top">
+            <strong>${esc(a.name)}</strong><span>${esc(a.phone)}</span>
+            ${a.isDefault ? '<em class="tag-default">默认</em>' : ''}
+          </div>
+          <p>${esc(a.region)} ${esc(a.detail)}</p>
+        </div>
+      </label>`).join('');
+  }
+
+  function openCheckout(mode) {
+    checkoutMode = mode;
+    checkoutAddrId = '';
+    $('#checkoutOverlay').classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    renderCheckoutItems();
+    renderCheckoutAddresses();
+    loadAddresses().then(() => renderCheckoutAddresses());
+  }
+
+  function closeCheckout() {
+    $('#checkoutOverlay').classList.add('hidden');
+    checkoutMode = null;
+    syncBodyOverflow();
+  }
+
+  async function submitOrder() {
+    if (!checkoutMode) return;
+    const items = checkoutItems();
+    if (!items.length) return toast('没有可结算的商品');
+    if (!checkoutAddrId) return toast('请先选择收货地址');
+    const btn = $('#submitOrderBtn');
+    const oldText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '提交中...';
+    try {
+      const body = { addressId: checkoutAddrId };
+      if (checkoutMode.type === 'direct') {
+        body.itemId = checkoutMode.id;
+        body.qty = checkoutMode.qty;
+      }
+      const data = await api('/api/checkout', { method: 'POST', auth: true, body: body });
+      const orderId = data.order ? data.order.id : '';
+      closeCheckout();
+      toast('下单成功，订单号 ' + orderId);
+      await refreshCart(true);
+      await openOrders();
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = oldText;
+    }
+  }
+
+  /* ---------------------- 我的订单 ---------------------- */
+  function renderOrders() {
+    const box = $('#ordersList');
+    if (!orders.length) {
+      box.innerHTML = '<div class="mini-empty">还没有订单，去挑选喜欢的商品吧</div>';
+      return;
+    }
+    box.innerHTML = orders.map((o) => {
+      const st = ORDER_STATUS[o.status] || { text: o.status, cls: '' };
+      const itemTotal = (o.items || []).reduce((sum, it) => sum + it.price * it.qty, 0);
+      let actions = '';
+      if (o.status === 'pending') {
+        actions = `<button type="button" class="btn btn-outline btn-sm" data-order-act="ship" data-id="${esc(o.id)}">模拟发货</button>
+                   <button type="button" class="btn btn-ghost btn-sm" data-order-act="cancel" data-id="${esc(o.id)}">取消订单</button>`;
+      } else if (o.status === 'shipped') {
+        actions = `<button type="button" class="btn btn-primary btn-sm" data-order-act="receive" data-id="${esc(o.id)}">确认收货</button>`;
+      }
+      return `<article class="order-card">
+        <header class="order-head">
+          <span class="order-id">订单号 <b>${esc(o.id)}</b></span>
+          <span class="order-status ${st.cls}">${esc(st.text)}</span>
+        </header>
+        <div class="order-items">
+          ${(o.items || []).map((it) => `
+            <div class="order-item">
+              <img src="${it.image}" alt="">
+              <div class="order-item-info"><strong>${esc(it.name)}</strong><span class="muted">¥${Number(it.price).toLocaleString('zh-CN')} × ${it.qty}</span></div>
+              <b>${money(it.price * it.qty)}</b>
+            </div>`).join('')}
+        </div>
+        <div class="order-addr">收货：${esc(o.address.name)} ${esc(o.address.phone)} · ${esc(o.address.region)} ${esc(o.address.detail)}</div>
+        <footer class="order-foot">
+          <span class="order-time">${esc(o.createdAt)}</span>
+          <span class="order-total">共 ${o.count} 件 · 合计 <strong>${money(itemTotal || o.total)}</strong></span>
+        </footer>
+        ${actions ? `<div class="order-actions">${actions}</div>` : ''}
+      </article>`;
+    }).join('');
+  }
+
+  async function openOrders() {
+    $('#ordersOverlay').classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    $('#ordersList').innerHTML = '<div class="mini-empty">正在加载订单…</div>';
+    try {
+      const data = await api('/api/orders', { auth: true });
+      orders = data.orders || [];
+      renderOrders();
+    } catch (e) {
+      $('#ordersList').innerHTML = `<div class="mini-empty">${esc(e.message || '订单加载失败')}</div>`;
+    }
+  }
+
+  function closeOrders() {
+    $('#ordersOverlay').classList.add('hidden');
+    syncBodyOverflow();
+  }
+
+  async function orderAction(id, action) {
+    try {
+      const data = await api('/api/orders/action', { method: 'POST', auth: true, body: { id: id, action: action } });
+      orders = data.orders || [];
+      renderOrders();
+      toast(action === 'ship' ? '已模拟发货' : action === 'receive' ? '已确认收货' : '订单已取消');
+    } catch (e) { toast(e.message); }
+  }
 
   /* ---------------------- 登录 / 注册（后端） ---------------------- */
   let authMode = 'login';
@@ -298,7 +705,7 @@
     document.body.style.overflow = 'hidden';
     setTimeout(() => $('#authAccount').focus(), 80);
   }
-  function closeAuth() { $('#authOverlay').classList.add('hidden'); document.body.style.overflow = ''; }
+  function closeAuth() { $('#authOverlay').classList.add('hidden'); syncBodyOverflow(); }
 
   function updateAuthUI() {
     const session = getSession();
@@ -351,9 +758,22 @@
     });
     $('#productGrid').addEventListener('click', (e) => {
       const btn = e.target.closest('.add-cart');
-      if (!btn) return;
-      if (!getToken()) { toast('请先登录后再加购'); openAuth('login'); return; }
-      changeCart(btn.dataset.id, 1).then(() => openDrawer());
+      if (btn) {
+        if (!getToken()) { toast('请先登录后再加购'); openAuth('login'); return; }
+        changeCart(btn.dataset.id, 1).then(() => openDrawer());
+        return;
+      }
+      const card = e.target.closest('.product-card');
+      if (card && card.dataset.id) openDetail(card.dataset.id);
+    });
+    $('#productGrid').addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const card = e.target.closest('.product-card');
+      if (card && card.dataset.id) openDetail(card.dataset.id);
+    });
+    $('#flashGrid').addEventListener('click', (e) => {
+      const item = e.target.closest('.flash-item');
+      if (item && item.dataset.id) openDetail(item.dataset.id);
     });
     $('#searchInput').addEventListener('input', (e) => {
       currentQuery = e.target.value;
@@ -384,6 +804,34 @@
       });
     })();
 
+    /* 商品详情 */
+    $('#detailClose').addEventListener('click', closeDetail);
+    $('#detailOverlay').addEventListener('click', (e) => { if (e.target === $('#detailOverlay')) closeDetail(); });
+    $('#detailBody').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-detail-act]');
+      if (!btn || !detailProductId) return;
+      const p = findProduct(detailProductId);
+      if (!p) return;
+      const act = btn.dataset.detailAct;
+      const maxQty = Math.max(1, Math.min(99, Number(p.stock) || 99));
+      if (act === 'minus') {
+        detailQty = Math.max(1, detailQty - 1);
+        updateDetailQty(p);
+      } else if (act === 'plus') {
+        if (detailQty >= maxQty) { toast('已达库存上限'); return; }
+        detailQty = Math.min(maxQty, detailQty + 1);
+        updateDetailQty(p);
+      } else if (act === 'add') {
+        if (!getToken()) { closeDetail(); toast('请先登录后再加购'); openAuth('login'); return; }
+        changeCart(p.id, detailQty).then(() => toast('已加入购物车'));
+      } else if (act === 'buy') {
+        if (!getToken()) { closeDetail(); toast('请先登录后再购买'); openAuth('login'); return; }
+        closeDetail();
+        openCheckout({ type: 'direct', id: p.id, qty: detailQty });
+      }
+    });
+
+    /* 购物车抽屉 */
     $('#cartBtn').addEventListener('click', openDrawer);
     $('#drawerClose').addEventListener('click', closeDrawer);
     $('#drawerOverlay').addEventListener('click', (e) => { if (e.target === $('#drawerOverlay')) closeDrawer(); });
@@ -396,21 +844,58 @@
       }
       if (e.target.closest('#goShoppingBtn')) closeDrawer();
     });
-    $('#checkoutBtn').addEventListener('click', async () => {
+    $('#checkoutBtn').addEventListener('click', () => {
       if (!cart.count) return toast('购物车还是空的');
       if (!getToken()) { closeDrawer(); toast('请先登录后再结算'); openAuth('login'); return; }
-      try {
-        const data = await api('/api/checkout', { method: 'POST', auth: true });
-        toast(data.message || '演示站点暂不支持真实支付');
-      } catch (e) { toast(e.message); }
+      closeDrawer();
+      openCheckout({ type: 'cart' });
     });
 
+    /* 确认订单 */
+    $('#checkoutClose').addEventListener('click', closeCheckout);
+    $('#checkoutOverlay').addEventListener('click', (e) => { if (e.target === $('#checkoutOverlay')) closeCheckout(); });
+    $('#checkoutManageAddr').addEventListener('click', () => openAddresses('checkout'));
+    $('#checkoutAddresses').addEventListener('change', (e) => {
+      const radio = e.target.closest('input[name="checkoutAddr"]');
+      if (!radio) return;
+      checkoutAddrId = radio.value;
+      $$('#checkoutAddresses .address-option').forEach((el) => el.classList.toggle('active', el.dataset.id === checkoutAddrId));
+    });
+    $('#checkoutAddresses').addEventListener('click', (e) => {
+      if (e.target.closest('#checkoutAddAddr')) openAddresses('checkout', true);
+    });
+    $('#submitOrderBtn').addEventListener('click', submitOrder);
+
+    /* 收货地址管理 */
+    $('#addressClose').addEventListener('click', closeAddresses);
+    $('#addressOverlay').addEventListener('click', (e) => { if (e.target === $('#addressOverlay')) closeAddresses(); });
+    $('#addAddressBtn').addEventListener('click', () => openAddressForm(null));
+    $('#addrCancelBtn').addEventListener('click', closeAddressForm);
+    $('#addressForm').addEventListener('submit', submitAddress);
+    $('#addressList').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-addr-act]');
+      if (!btn) return;
+      addressAction(btn.dataset.addrAct, btn.dataset.id);
+    });
+
+    /* 我的订单 */
+    $('#ordersClose').addEventListener('click', closeOrders);
+    $('#ordersOverlay').addEventListener('click', (e) => { if (e.target === $('#ordersOverlay')) closeOrders(); });
+    $('#ordersList').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-order-act]');
+      if (!btn) return;
+      btn.disabled = true;
+      orderAction(btn.dataset.id, btn.dataset.orderAct).finally(() => { btn.disabled = false; });
+    });
+
+    /* 登录 / 注册 */
     $('#loginBtn').addEventListener('click', () => openAuth('login'));
     $('#authClose').addEventListener('click', closeAuth);
     $('#authOverlay').addEventListener('click', (e) => { if (e.target === $('#authOverlay')) closeAuth(); });
     $$('.auth-tabs button').forEach((b) => b.addEventListener('click', () => openAuth(b.dataset.mode)));
     $('#authForm').addEventListener('submit', submitAuth);
 
+    /* 用户菜单 */
     $('#userTrigger').addEventListener('click', (e) => {
       e.stopPropagation();
       const menu = $('#userMenu');
@@ -425,12 +910,16 @@
       if (action === 'logout') {
         try { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(SESSION_KEY); } catch (e2) { /* noop */ }
         cart = { items: [], total: 0, count: 0 };
+        addresses = [];
+        orders = [];
         updateAuthUI(); updateCartBadge(); renderCart();
         toast('已退出登录');
       } else if (action === 'coupons') {
         toast('已领取 ' + localRead(COUPON_KEY, []).length + ' 张优惠券');
-      } else {
-        toast('演示站点暂无订单数据');
+      } else if (action === 'orders') {
+        openOrders();
+      } else if (action === 'addresses') {
+        openAddresses(null);
       }
       $('#userMenu').classList.remove('open');
     });
@@ -454,7 +943,9 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
-      closeAuth(); closeDrawer();
+      if (!$('#addressOverlay').classList.contains('hidden') &&
+          !$('#addressForm').classList.contains('hidden')) { closeAddressForm(); return; }
+      closeAddresses(); closeOrders(); closeCheckout(); closeDetail(); closeAuth(); closeDrawer();
       $('#userMenu').classList.remove('open');
     });
   }
