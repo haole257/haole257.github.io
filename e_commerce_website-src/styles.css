@@ -280,6 +280,8 @@ img { display: block; max-width: 100%; }
 .footer-col a, .footer-col p { font-size: 12px; color: #9aa6b8; margin: 0; }
 .footer-col a:hover { color: #fff; }
 .footer-bottom { border-top: 1px solid rgba(255,255,255,.08); padding: 18px 0 24px; font-size: 11px; color: #78859a; }
+.footer-admin-link { color: #ff8a9b; margin-left: 8px; }
+.footer-admin-link:hover { color: #fff; }
 
 /* ---------- 弹窗 / 抽屉 ---------- */
 .modal-overlay, .drawer-overlay { position: fixed; inset: 0; z-index: 100; background: rgba(12, 18, 32, .5); backdrop-filter: blur(4px); display: grid; place-items: center; padding: 20px; }

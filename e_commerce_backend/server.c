@@ -32,6 +32,23 @@
  *   POST   /api/wallet/withdraw {"amountCents":10000} 从演示余额提现
  *   POST   /api/orders/action   {"id":"GS...","action":"ship|receive|cancel"}   (余额支付订单 receive 时从账户余额扣除订单金额；支付宝已支付订单不重复扣余额)
  *
+ * 商家后台 API（需管理员 token）:
+ *   POST   /api/admin/login      {"account":"admin","password":"admin123"}
+ *   POST   /api/admin/logout
+ *   GET    /api/admin/me
+ *   POST   /api/admin/password   {"oldPassword":"...","newPassword":"..."}
+ *   GET    /api/admin/overview?days=7
+ *   GET    /api/admin/orders
+ *   POST   /api/admin/order/action {"id":"GS...","action":"ship|receive|cancel"}
+ *   GET    /api/admin/products
+ *   POST   /api/admin/product/update {"id":"p1","price":3299,"oldPrice":3699,"stock":128}
+ *   GET    /api/admin/users
+ *   POST   /api/admin/user/update {"account":"demo","name":"...","phone":"...","idNo":"..."}
+ *   POST   /api/admin/user/balance {"account":"demo","deltaCents":10000}
+ *   GET    /api/admin/recharges
+ *
+ * 管理员账号保存在 data/admin.txt（默认 admin / admin123，可在后台修改密码）
+ *
  * 支付宝沙箱配置（不入库）:
  *   将应用私钥 PEM 放到 data/alipay_private.pem（可用环境变量 ALIPAY_PRIVATE_KEY_FILE 覆盖）
  *   APPID 默认 9021000175614375，可用环境变量 ALIPAY_APP_ID 覆盖
@@ -94,7 +111,7 @@ typedef struct {
     int stock;
 } Product;
 
-static const Product PRODUCTS[] = {
+static Product PRODUCTS[] = {
     {"p1","星曜 X7 Pro 智能手机","2K 高刷屏 · 旗舰三摄 · 5000mAh 大电池","assets/product-phone.png","phone","热卖","hot",3299,3699,2841,128},
     {"p2","静界 ANC 头戴式降噪耳机","主动降噪 · 40 小时续航 · 空间音频","assets/product-headphones.png","audio","直降 200","",899,1099,5320,86},
     {"p3","轻翼 Air 14 超薄笔记本","1.2kg 轻薄机身 · 2.8K 屏 · 全天续航","assets/product-laptop.png","computer","新品","new",5699,6299,1260,42},
@@ -106,7 +123,7 @@ static const Product PRODUCTS[] = {
 };
 #define PRODUCT_COUNT ((int)(sizeof(PRODUCTS) / sizeof(PRODUCTS[0])))
 
-static const Product *find_product(const char *id) {
+static Product *find_product(const char *id) {
     int i;
     for (i = 0; i < PRODUCT_COUNT; i++) {
         if (strcmp(PRODUCTS[i].id, id) == 0) return &PRODUCTS[i];
@@ -143,7 +160,7 @@ static const Product *find_product(const char *id) {
 
 typedef struct { char account[ACC_LEN]; char hash[HASH_LEN]; char name[NAME_LEN]; char phone[PHONE_LEN]; char uid[UID_LEN]; long long balance; char id_no[IDNO_LEN]; } User;
 typedef struct { char account[ACC_LEN]; char items[ITEMS_LEN]; } Cart;
-typedef struct { char token[TOKEN_LEN]; char account[ACC_LEN]; time_t exp; } Token;
+typedef struct { char token[TOKEN_LEN]; char account[ACC_LEN]; time_t exp; int is_admin; } Token;
 typedef struct {
     char id[ADDR_ID_LEN];
     char account[ACC_LEN];
@@ -190,6 +207,9 @@ static int   g_order_count = 0;
 static Recharge g_recharges[MAX_RECHARGES];
 static int   g_recharge_count = 0;
 
+static char g_admin_account[ACC_LEN] = "admin";
+static char g_admin_hash[HASH_LEN] = "";
+
 /* 与前端 hashPassword 一致的 djb2 */
 static uint32_t hash_password(const char *s) {
     uint32_t h = 5381;
@@ -223,19 +243,25 @@ static Token *find_token(const char *token) {
     return NULL;
 }
 
-static void new_token(const char *account, char *out, size_t cap) {
+static void new_token_ex(const char *account, int is_admin, char *out, size_t cap) {
     snprintf(out, cap, "%08x%08x", (unsigned)time(NULL), (unsigned)rand());
     if (g_token_count >= MAX_TOKENS) {
         memmove(g_tokens, g_tokens + 1, (size_t)(MAX_TOKENS - 1) * sizeof(Token));
         g_token_count = MAX_TOKENS - 1;
     }
+    memset(&g_tokens[g_token_count], 0, sizeof(Token));
     strncpy(g_tokens[g_token_count].token, out, TOKEN_LEN - 1);
     strncpy(g_tokens[g_token_count].account, account, ACC_LEN - 1);
     g_tokens[g_token_count].token[TOKEN_LEN - 1] = 0;
     g_tokens[g_token_count].account[ACC_LEN - 1] = 0;
     g_tokens[g_token_count].exp = time(NULL) + 7 * 24 * 3600;
+    g_tokens[g_token_count].is_admin = is_admin ? 1 : 0;
     g_token_count++;
     save_tokens();
+}
+
+static void new_token(const char *account, char *out, size_t cap) {
+    new_token_ex(account, 0, out, cap);
 }
 
 /* ------------------------------ 数据持久化 ------------------------------ */
@@ -314,6 +340,111 @@ static void load_users(void) {
     save_users();
 }
 
+static void save_admin(void) {
+    FILE *f = fopen("data/admin.txt", "w");
+    if (!f) return;
+    fprintf(f, "%s|%s\n", g_admin_account, g_admin_hash);
+    fclose(f);
+}
+
+static void load_admin(void) {
+    FILE *f;
+    char line[256];
+    ensure_data_dir();
+    f = fopen("data/admin.txt", "r");
+    if (f) {
+        if (fgets(line, sizeof line, f)) {
+            char acc[ACC_LEN] = {0}, hash[HASH_LEN] = {0};
+            if (sscanf(line, "%63[^|]|%15s", acc, hash) == 2 && acc[0] && hash[0]) {
+                strncpy(g_admin_account, acc, ACC_LEN - 1);
+                strncpy(g_admin_hash, hash, HASH_LEN - 1);
+            }
+        }
+        fclose(f);
+    }
+    if (!g_admin_hash[0]) {
+        strcpy(g_admin_account, "admin");
+        hash_to_str("admin123", g_admin_hash, sizeof g_admin_hash);
+        save_admin();
+    }
+}
+
+static void save_products(void) {
+    FILE *f = fopen("data/products.txt", "w");
+    int i;
+    if (!f) return;
+    for (i = 0; i < PRODUCT_COUNT; i++) {
+        fprintf(f, "%s|%d|%d|%d\n", PRODUCTS[i].id, PRODUCTS[i].price, PRODUCTS[i].old_price, PRODUCTS[i].stock);
+    }
+    fclose(f);
+}
+
+static void load_products(void) {
+    FILE *f = fopen("data/products.txt", "r");
+    char line[256];
+    if (!f) return;
+    while (fgets(line, sizeof line, f)) {
+        char id[32] = {0};
+        int price = 0, old_price = 0, stock = 0;
+        Product *p;
+        if (sscanf(line, "%31[^|]|%d|%d|%d", id, &price, &old_price, &stock) != 4) continue;
+        p = find_product(id);
+        if (!p) continue;
+        if (price >= 1) p->price = price;
+        if (old_price >= 0) p->old_price = old_price;
+        if (stock >= 0) p->stock = stock;
+    }
+    fclose(f);
+}
+
+/* 下单扣库存 / 取消订单恢复库存；direction = -1 扣减，+1 恢复 */
+static int stock_adjust_items(const char *items, int direction) {
+    const char *p = items;
+    if (!items || !*items || direction == 0) return 1;
+    if (direction < 0) {
+        p = items;
+        while (*p) {
+            char pid[32] = {0}, seg[64];
+            int q = 0;
+            const char *comma = strchr(p, ',');
+            size_t seg_len = comma ? (size_t)(comma - p) : strlen(p);
+            const Product *prod;
+            if (seg_len >= sizeof seg) seg_len = sizeof seg - 1;
+            memcpy(seg, p, seg_len); seg[seg_len] = 0;
+            if (sscanf(seg, "%31[^:]:%d", pid, &q) == 2) {
+                prod = find_product(pid);
+                if (!prod || q <= 0 || prod->stock < q) return 0;
+            }
+            if (!comma) break;
+            p = comma + 1;
+        }
+    }
+    p = items;
+    while (*p) {
+        char pid[32] = {0}, seg[64];
+        int q = 0;
+        const char *comma = strchr(p, ',');
+        size_t seg_len = comma ? (size_t)(comma - p) : strlen(p);
+        Product *prod;
+        if (seg_len >= sizeof seg) seg_len = sizeof seg - 1;
+        memcpy(seg, p, seg_len); seg[seg_len] = 0;
+        if (sscanf(seg, "%31[^:]:%d", pid, &q) == 2) {
+            prod = find_product(pid);
+            if (prod && q > 0) {
+                if (direction < 0) prod->stock -= q;
+                else if (direction > 0) {
+                    prod->stock += q;
+                    if (prod->stock > 10000000) prod->stock = 10000000;
+                }
+            }
+        }
+        if (!comma) break;
+        p = comma + 1;
+    }
+    save_products();
+    return 1;
+}
+
 static void save_carts(void) {
     FILE *f = fopen("data/carts.txt", "w");
     int i;
@@ -346,7 +477,7 @@ static void save_tokens(void) {
     int i;
     if (!f) return;
     for (i = 0; i < g_token_count; i++) {
-        fprintf(f, "%s|%s|%ld\n", g_tokens[i].token, g_tokens[i].account, (long)g_tokens[i].exp);
+        fprintf(f, "%s|%s|%ld|%d\n", g_tokens[i].token, g_tokens[i].account, (long)g_tokens[i].exp, g_tokens[i].is_admin);
     }
     fclose(f);
 }
@@ -357,7 +488,7 @@ static void load_tokens(void) {
     long now = (long)time(NULL);
     if (!f) return;
     while (fgets(line, sizeof line, f) && g_token_count < MAX_TOKENS) {
-        char *p1, *p2, *nl;
+        char *p1, *p2, *p3, *nl;
         long exp;
         nl = strchr(line, '\n'); if (nl) *nl = 0;
         nl = strchr(line, '\r'); if (nl) *nl = 0;
@@ -365,12 +496,15 @@ static void load_tokens(void) {
         *p1++ = 0;
         p2 = strchr(p1, '|'); if (!p2) continue;
         *p2++ = 0;
+        p3 = strchr(p2, '|');
+        if (p3) *p3++ = 0;
         exp = atol(p2);
         if (exp < now) continue;
         memset(&g_tokens[g_token_count], 0, sizeof(Token));
         strncpy(g_tokens[g_token_count].token, line, TOKEN_LEN - 1);
         strncpy(g_tokens[g_token_count].account, p1, ACC_LEN - 1);
         g_tokens[g_token_count].exp = (time_t)exp;
+        g_tokens[g_token_count].is_admin = p3 ? atoi(p3) : 0;
         g_token_count++;
     }
     fclose(f);
@@ -1312,6 +1446,405 @@ static void output_cart(sock_t s, const Cart *c) {
     respond_json(s, 200, "OK", out);
 }
 
+static Token *admin_token(Request *req) {
+    Token *t = find_token(req->auth);
+    if (!t || !t->is_admin) return NULL;
+    return t;
+}
+
+static int order_effectively_paid(const Order *o) {
+    if (strcmp(o->pay_method, "alipay") == 0) return o->paid ? 1 : 0;
+    return strcmp(o->status, "done") == 0;
+}
+
+static const char *order_display_status(const Order *o) {
+    if (strcmp(o->status, "pending") == 0) {
+        if (strcmp(o->pay_method, "alipay") == 0 && !o->paid) return "unpaid";
+        return "pending_ship";
+    }
+    return o->status;
+}
+
+static size_t output_admin_order_obj(const Order *o, char *out, size_t cap) {
+    size_t n = 0;
+    int count = 0, first = 1;
+    char an[192], ap[96], ar[288], ad[448], tn[160], acc[128], buyer[256];
+    const char *p = o->items;
+    const char *pm = (o->pay_method[0] && strcmp(o->pay_method, "balance") != 0) ? o->pay_method : "balance";
+    User *u = find_user(o->account);
+    json_escape(o->addr_name, an, sizeof an);
+    json_escape(o->addr_phone, ap, sizeof ap);
+    json_escape(o->addr_region, ar, sizeof ar);
+    json_escape(o->addr_detail, ad, sizeof ad);
+    json_escape(o->trade_no, tn, sizeof tn);
+    json_escape(o->account, acc, sizeof acc);
+    json_escape(u ? u->name : o->account, buyer, sizeof buyer);
+    n += (size_t)snprintf(out + n, cap - n,
+        "{\"account\":\"%s\",\"buyerName\":\"%s\",\"id\":\"%s\",\"status\":\"%s\",\"displayStatus\":\"%s\","
+        "\"createdAt\":\"%s\",\"total\":%d,\"payMethod\":\"%s\",\"paid\":%s,\"tradeNo\":\"%s\",\"items\":[",
+        acc, buyer, o->id, o->status, order_display_status(o), o->created, o->total, pm,
+        o->paid ? "true" : "false", tn);
+    while (*p) {
+        char pid[32] = {0};
+        int qty = 0;
+        const char *comma = strchr(p, ',');
+        char seg[64];
+        size_t seg_len = comma ? (size_t)(comma - p) : strlen(p);
+        if (seg_len >= sizeof seg) seg_len = sizeof seg - 1;
+        memcpy(seg, p, seg_len); seg[seg_len] = 0;
+        if (sscanf(seg, "%31[^:]:%d", pid, &qty) == 2) {
+            Product *prod = find_product(pid);
+            if (prod && qty > 0) {
+                char nm[256], im[256];
+                json_escape(prod->name, nm, sizeof nm);
+                json_escape(prod->image, im, sizeof im);
+                if (!first) n += (size_t)snprintf(out + n, cap - n, ",");
+                first = 0;
+                n += (size_t)snprintf(out + n, cap - n,
+                    "{\"id\":\"%s\",\"name\":\"%s\",\"price\":%d,\"image\":\"%s\",\"qty\":%d}",
+                    prod->id, nm, prod->price, im, qty);
+                count += qty;
+            }
+        }
+        if (!comma) break;
+        p = comma + 1;
+    }
+    n += (size_t)snprintf(out + n, cap - n,
+        "],\"count\":%d,\"address\":{\"name\":\"%s\",\"phone\":\"%s\",\"region\":\"%s\",\"detail\":\"%s\"}}",
+        count, an, ap, ar, ad);
+    return n;
+}
+
+static void output_admin_orders(sock_t s) {
+    static char out[1048576];
+    size_t n = 0;
+    int i, first = 1;
+    n += (size_t)snprintf(out + n, sizeof out - n, "{\"orders\":[");
+    for (i = g_order_count - 1; i >= 0; i--) {
+        if (!first) n += (size_t)snprintf(out + n, sizeof out - n, ",");
+        first = 0;
+        n += output_admin_order_obj(&g_orders[i], out + n, sizeof out - n);
+    }
+    snprintf(out + n, sizeof out - n, "]}");
+    respond_json(s, 200, "OK", out);
+}
+
+static void output_admin_overview(sock_t s, int days) {
+    static char out[131072];
+    size_t n = 0;
+    char dates[31][11], labels[31][8];
+    int day_orders[31], i, j;
+    long long day_paid[31];
+    long long paid_cents = 0, total_balance = 0;
+    int paid_order_count = 0, pending_ship = 0, unpaid = 0, shipped = 0, done = 0, cancelled = 0;
+    int low_stock = 0;
+    long long prod_qty[PRODUCT_COUNT], prod_amt[PRODUCT_COUNT];
+    int prod_order[PRODUCT_COUNT];
+    long long user_paid[MAX_USERS];
+    int user_orders[MAX_USERS], user_order_idx[MAX_USERS];
+    time_t now = time(NULL);
+    struct tm t0;
+    time_t today;
+    int top_prod = 0, top_user = 0;
+
+    if (days < 1) days = 1;
+    if (days > 31) days = 31;
+    memset(day_orders, 0, sizeof day_orders);
+    memset(day_paid, 0, sizeof day_paid);
+    memset(prod_qty, 0, sizeof prod_qty);
+    memset(prod_amt, 0, sizeof prod_amt);
+    memset(user_paid, 0, sizeof user_paid);
+    memset(user_orders, 0, sizeof user_orders);
+
+    t0 = *localtime(&now);
+    t0.tm_hour = 0; t0.tm_min = 0; t0.tm_sec = 0;
+    today = mktime(&t0);
+    for (i = 0; i < days; i++) {
+        time_t d = today - (time_t)(days - 1 - i) * 86400;
+        struct tm *tmp = localtime(&d);
+        strftime(dates[i], sizeof dates[i], "%Y-%m-%d", tmp);
+        strftime(labels[i], sizeof labels[i], "%m-%d", tmp);
+    }
+
+    for (i = 0; i < g_user_count; i++) {
+        total_balance += g_users[i].balance;
+        user_order_idx[i] = i;
+        user_paid[i] = 0;
+        user_orders[i] = 0;
+    }
+    for (i = 0; i < PRODUCT_COUNT; i++) {
+        prod_order[i] = i;
+        if (PRODUCTS[i].stock <= 20) low_stock++;
+    }
+
+    for (i = 0; i < g_order_count; i++) {
+        Order *o = &g_orders[i];
+        int is_paid = order_effectively_paid(o);
+        if (is_paid) {
+            paid_cents += (long long)o->total * 100;
+            paid_order_count++;
+        }
+        if (strcmp(o->status, "pending") == 0) {
+            if (strcmp(o->pay_method, "alipay") == 0 && !o->paid) unpaid++;
+            else pending_ship++;
+        } else if (strcmp(o->status, "shipped") == 0) shipped++;
+        else if (strcmp(o->status, "done") == 0) done++;
+        else if (strcmp(o->status, "cancelled") == 0) cancelled++;
+
+        for (j = 0; j < days; j++) {
+            if (strncmp(o->created, dates[j], 10) == 0) {
+                day_orders[j]++;
+                if (is_paid) day_paid[j] += (long long)o->total * 100;
+                break;
+            }
+        }
+
+        if (is_paid) {
+            const char *p = o->items;
+            int uid = -1;
+            for (j = 0; j < g_user_count; j++) {
+                if (strcmp(g_users[j].account, o->account) == 0) { uid = j; break; }
+            }
+            if (uid >= 0) {
+                user_paid[uid] += (long long)o->total * 100;
+                user_orders[uid]++;
+            }
+            while (*p) {
+                char pid[32] = {0}, seg[64];
+                int q = 0;
+                const char *comma = strchr(p, ',');
+                size_t seg_len = comma ? (size_t)(comma - p) : strlen(p);
+                if (seg_len >= sizeof seg) seg_len = sizeof seg - 1;
+                memcpy(seg, p, seg_len); seg[seg_len] = 0;
+                if (sscanf(seg, "%31[^:]:%d", pid, &q) == 2) {
+                    for (j = 0; j < PRODUCT_COUNT; j++) {
+                        if (strcmp(PRODUCTS[j].id, pid) == 0 && q > 0) {
+                            prod_qty[j] += q;
+                            prod_amt[j] += (long long)PRODUCTS[j].price * q * 100;
+                            break;
+                        }
+                    }
+                }
+                if (!comma) break;
+                p = comma + 1;
+            }
+        }
+    }
+
+    /* 热销商品排序（按有效支付金额倒序） */
+    for (i = 0; i < PRODUCT_COUNT; i++) {
+        int best = i;
+        for (j = i + 1; j < PRODUCT_COUNT; j++) {
+            if (prod_amt[prod_order[j]] > prod_amt[prod_order[best]] ||
+                (prod_amt[prod_order[j]] == prod_amt[prod_order[best]] &&
+                 prod_qty[prod_order[j]] > prod_qty[prod_order[best]])) best = j;
+        }
+        if (best != i) {
+            int tmp = prod_order[i]; prod_order[i] = prod_order[best]; prod_order[best] = tmp;
+        }
+        if (prod_qty[prod_order[i]] > 0 && top_prod < 8) top_prod++;
+    }
+    /* 用户消费排行 */
+    for (i = 0; i < g_user_count; i++) {
+        int best = i;
+        for (j = i + 1; j < g_user_count; j++) {
+            if (user_paid[user_order_idx[j]] > user_paid[user_order_idx[best]]) best = j;
+        }
+        if (best != i) {
+            int tmp = user_order_idx[i]; user_order_idx[i] = user_order_idx[best]; user_order_idx[best] = tmp;
+        }
+        if (user_paid[user_order_idx[i]] > 0 && top_user < 8) top_user++;
+    }
+
+    n += (size_t)snprintf(out + n, sizeof out - n, "{\"range\":{\"days\":%d,\"startDate\":\"%s\",\"endDate\":\"%s\"},",
+        days, dates[0], dates[days - 1]);
+    n += (size_t)snprintf(out + n, sizeof out - n,
+        "\"summary\":{\"orderCount\":%d,\"paidAmountCents\":%lld,\"paidOrderCount\":%d,"
+        "\"userCount\":%d,\"pendingShipCount\":%d,\"pendingPayCount\":%d,\"productCount\":%d,"
+        "\"lowStockCount\":%d,\"totalBalanceCents\":%lld,\"doneCount\":%d,\"shippedCount\":%d,\"cancelledCount\":%d},",
+        g_order_count, paid_cents, paid_order_count, g_user_count, pending_ship, unpaid,
+        PRODUCT_COUNT, low_stock, total_balance, done, shipped, cancelled);
+
+    n += (size_t)snprintf(out + n, sizeof out - n, "\"trend\":[");
+    for (i = 0; i < days; i++) {
+        if (i) n += (size_t)snprintf(out + n, sizeof out - n, ",");
+        n += (size_t)snprintf(out + n, sizeof out - n,
+            "{\"date\":\"%s\",\"label\":\"%s\",\"orders\":%d,\"paidAmountCents\":%lld}",
+            dates[i], labels[i], day_orders[i], day_paid[i]);
+    }
+    n += (size_t)snprintf(out + n, sizeof out - n,
+        "],\"statusDistribution\":["
+        "{\"key\":\"unpaid\",\"label\":\"待支付\",\"count\":%d},"
+        "{\"key\":\"pending_ship\",\"label\":\"待发货\",\"count\":%d},"
+        "{\"key\":\"shipped\",\"label\":\"已发货\",\"count\":%d},"
+        "{\"key\":\"done\",\"label\":\"已完成\",\"count\":%d},"
+        "{\"key\":\"cancelled\",\"label\":\"已取消\",\"count\":%d}],",
+        unpaid, pending_ship, shipped, done, cancelled);
+
+    n += (size_t)snprintf(out + n, sizeof out - n, "\"topProducts\":[");
+    for (i = 0; i < top_prod; i++) {
+        Product *p = &PRODUCTS[prod_order[i]];
+        char nm[256], im[256];
+        json_escape(p->name, nm, sizeof nm);
+        json_escape(p->image, im, sizeof im);
+        if (i) n += (size_t)snprintf(out + n, sizeof out - n, ",");
+        n += (size_t)snprintf(out + n, sizeof out - n,
+            "{\"id\":\"%s\",\"name\":\"%s\",\"image\":\"%s\",\"qty\":%lld,\"amountCents\":%lld}",
+            p->id, nm, im, prod_qty[prod_order[i]], prod_amt[prod_order[i]]);
+    }
+    n += (size_t)snprintf(out + n, sizeof out - n, "],\"topUsers\":[");
+    for (i = 0; i < top_user; i++) {
+        User *u = &g_users[user_order_idx[i]];
+        char acc[128], nm[256], ph[96];
+        json_escape(u->account, acc, sizeof acc);
+        json_escape(u->name, nm, sizeof nm);
+        json_escape(u->phone, ph, sizeof ph);
+        if (i) n += (size_t)snprintf(out + n, sizeof out - n, ",");
+        n += (size_t)snprintf(out + n, sizeof out - n,
+            "{\"account\":\"%s\",\"name\":\"%s\",\"phone\":\"%s\",\"amountCents\":%lld,\"orderCount\":%d}",
+            acc, nm, ph, user_paid[user_order_idx[i]], user_orders[user_order_idx[i]]);
+    }
+    n += (size_t)snprintf(out + n, sizeof out - n, "],\"recentOrders\":[");
+    {
+        int shown = 0;
+        for (i = g_order_count - 1; i >= 0 && shown < 6; i--, shown++) {
+            if (shown) n += (size_t)snprintf(out + n, sizeof out - n, ",");
+            n += output_admin_order_obj(&g_orders[i], out + n, sizeof out - n);
+        }
+    }
+    snprintf(out + n, sizeof out - n, "]}");
+    respond_json(s, 200, "OK", out);
+}
+
+static void output_admin_products(sock_t s) {
+    static char out[65536];
+    size_t n = 0;
+    long long sold_qty[PRODUCT_COUNT], sold_amt[PRODUCT_COUNT];
+    long long inventory_value = 0;
+    int low_stock = 0, i, j;
+    memset(sold_qty, 0, sizeof sold_qty);
+    memset(sold_amt, 0, sizeof sold_amt);
+    for (i = 0; i < PRODUCT_COUNT; i++) {
+        inventory_value += (long long)PRODUCTS[i].price * PRODUCTS[i].stock * 100;
+        if (PRODUCTS[i].stock <= 20) low_stock++;
+    }
+    for (i = 0; i < g_order_count; i++) {
+        Order *o = &g_orders[i];
+        const char *p;
+        if (!order_effectively_paid(o)) continue;
+        p = o->items;
+        while (*p) {
+            char pid[32] = {0}, seg[64];
+            int q = 0;
+            const char *comma = strchr(p, ',');
+            size_t seg_len = comma ? (size_t)(comma - p) : strlen(p);
+            if (seg_len >= sizeof seg) seg_len = sizeof seg - 1;
+            memcpy(seg, p, seg_len); seg[seg_len] = 0;
+            if (sscanf(seg, "%31[^:]:%d", pid, &q) == 2) {
+                for (j = 0; j < PRODUCT_COUNT; j++) {
+                    if (strcmp(PRODUCTS[j].id, pid) == 0 && q > 0) {
+                        sold_qty[j] += q;
+                        sold_amt[j] += (long long)PRODUCTS[j].price * q * 100;
+                        break;
+                    }
+                }
+            }
+            if (!comma) break;
+            p = comma + 1;
+        }
+    }
+    n += (size_t)snprintf(out + n, sizeof out - n,
+        "{\"summary\":{\"productCount\":%d,\"lowStockCount\":%d,\"inventoryValueCents\":%lld},\"products\":[",
+        PRODUCT_COUNT, low_stock, inventory_value);
+    for (i = 0; i < PRODUCT_COUNT; i++) {
+        Product *p = &PRODUCTS[i];
+        char nm[256], desc[256], im[256], badge[128], btype[64], cat[64];
+        json_escape(p->name, nm, sizeof nm);
+        json_escape(p->desc, desc, sizeof desc);
+        json_escape(p->image, im, sizeof im);
+        json_escape(p->badge, badge, sizeof badge);
+        json_escape(p->badge_type, btype, sizeof btype);
+        json_escape(p->category, cat, sizeof cat);
+        if (i) n += (size_t)snprintf(out + n, sizeof out - n, ",");
+        n += (size_t)snprintf(out + n, sizeof out - n,
+            "{\"id\":\"%s\",\"name\":\"%s\",\"desc\":\"%s\",\"image\":\"%s\",\"category\":\"%s\","
+            "\"badge\":\"%s\",\"badgeType\":\"%s\",\"price\":%d,\"oldPrice\":%d,\"sales\":%d,\"stock\":%d,"
+            "\"soldQty\":%lld,\"salesAmountCents\":%lld}",
+            p->id, nm, desc, im, cat, badge, btype, p->price, p->old_price, p->sales, p->stock,
+            sold_qty[i], sold_amt[i]);
+    }
+    snprintf(out + n, sizeof out - n, "]}");
+    respond_json(s, 200, "OK", out);
+}
+
+static void output_admin_users(sock_t s) {
+    static char out[524288];
+    size_t n = 0;
+    long long total_balance = 0, total_spent = 0;
+    int total_orders = 0, i, j;
+    for (i = 0; i < g_user_count; i++) total_balance += g_users[i].balance;
+    for (i = 0; i < g_order_count; i++) total_orders++;
+    n += (size_t)snprintf(out + n, sizeof out - n,
+        "{\"summary\":{\"userCount\":%d,\"totalBalanceCents\":%lld,\"orderCount\":%d},\"users\":[",
+        g_user_count, total_balance, total_orders);
+    for (i = 0; i < g_user_count; i++) {
+        User *u = &g_users[i];
+        int order_count = 0;
+        long long spent = 0;
+        char last[ORDER_TIME_LEN] = "";
+        char acc[128], nm[256], ph[96], uid[64], idno[64], last_esc[96];
+        for (j = 0; j < g_order_count; j++) {
+            Order *o = &g_orders[j];
+            if (strcmp(o->account, u->account) != 0) continue;
+            if (strcmp(o->status, "cancelled") != 0) order_count++;
+            if (order_effectively_paid(o)) spent += (long long)o->total * 100;
+            if (strcmp(o->created, last) > 0) strncpy(last, o->created, sizeof last - 1);
+        }
+        total_spent += spent;
+        json_escape(u->account, acc, sizeof acc);
+        json_escape(u->name, nm, sizeof nm);
+        json_escape(u->phone, ph, sizeof ph);
+        json_escape(u->uid, uid, sizeof uid);
+        json_escape(u->id_no, idno, sizeof idno);
+        json_escape(last, last_esc, sizeof last_esc);
+        if (i) n += (size_t)snprintf(out + n, sizeof out - n, ",");
+        n += (size_t)snprintf(out + n, sizeof out - n,
+            "{\"account\":\"%s\",\"name\":\"%s\",\"phone\":\"%s\",\"uid\":\"%s\",\"idNo\":\"%s\","
+            "\"balanceCents\":%lld,\"balance\":%lld.%02lld,\"orderCount\":%d,\"spentCents\":%lld,\"lastOrderAt\":\"%s\"}",
+            acc, nm, ph, uid, idno, u->balance, u->balance / 100, (u->balance % 100 + 100) % 100,
+            order_count, spent, last_esc);
+    }
+    n += (size_t)snprintf(out + n, sizeof out - n, "],\"totalSpentCents\":%lld}", total_spent);
+    respond_json(s, 200, "OK", out);
+}
+
+static void output_admin_recharges(sock_t s) {
+    static char out[131072];
+    size_t n = 0;
+    long long paid_total = 0;
+    int i, first = 1, paid_count = 0;
+    n += (size_t)snprintf(out + n, sizeof out - n, "{\"recharges\":[");
+    for (i = g_recharge_count - 1; i >= 0; i--) {
+        Recharge *r = &g_recharges[i];
+        User *u = find_user(r->account);
+        char acc[128], nm[256], tn[160];
+        if (r->paid) { paid_total += r->amount_cents; paid_count++; }
+        json_escape(r->account, acc, sizeof acc);
+        json_escape(u ? u->name : r->account, nm, sizeof nm);
+        json_escape(r->trade_no, tn, sizeof tn);
+        if (!first) n += (size_t)snprintf(out + n, sizeof out - n, ",");
+        first = 0;
+        n += (size_t)snprintf(out + n, sizeof out - n,
+            "{\"id\":\"%s\",\"account\":\"%s\",\"buyerName\":\"%s\",\"amountCents\":%d,"
+            "\"paid\":%s,\"createdAt\":\"%s\",\"tradeNo\":\"%s\"}",
+            r->id, acc, nm, r->amount_cents, r->paid ? "true" : "false", r->created, tn);
+    }
+    n += (size_t)snprintf(out + n, sizeof out - n,
+        "],\"summary\":{\"count\":%d,\"paidCount\":%d,\"paidTotalCents\":%lld}}",
+        g_recharge_count, paid_count, paid_total);
+    respond_json(s, 200, "OK", out);
+}
+
 static void handle_client(sock_t s) {
     Request req;
     if (!read_request(s, &req)) {
@@ -1325,6 +1858,280 @@ static void handle_client(sock_t s) {
 
     if (strcmp(req.path, "/api/health") == 0) {
         respond_json(s, 200, "OK", "{\"ok\":true,\"service\":\"geek-select-c-api\"}");
+        return;
+    }
+
+    /* ------------------------------ 商家后台 API ------------------------------ */
+    if (strcmp(req.path, "/api/admin/login") == 0 && strcmp(req.method, "POST") == 0) {
+        char account[ACC_LEN] = {0}, password[128] = {0}, hash[HASH_LEN] = {0}, token[TOKEN_LEN] = {0};
+        char acc_esc[128], out[512];
+        if (!json_get_string(req.body, "account", account, sizeof account) ||
+            !json_get_string(req.body, "password", password, sizeof password)) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"请输入管理员账号和密码\"}");
+            return;
+        }
+        hash_to_str(password, hash, sizeof hash);
+        if (strcmp(account, g_admin_account) != 0 || strcmp(hash, g_admin_hash) != 0) {
+            respond_json(s, 401, "Unauthorized", "{\"error\":\"管理员账号或密码错误\"}");
+            return;
+        }
+        new_token_ex(g_admin_account, 1, token, sizeof token);
+        json_escape(g_admin_account, acc_esc, sizeof acc_esc);
+        snprintf(out, sizeof out, "{\"token\":\"%s\",\"admin\":{\"account\":\"%s\"}}", token, acc_esc);
+        respond_json(s, 200, "OK", out);
+        return;
+    }
+
+    if (strcmp(req.path, "/api/admin/logout") == 0 && strcmp(req.method, "POST") == 0) {
+        revoke_token(req.auth);
+        respond_json(s, 200, "OK", "{\"ok\":true}");
+        return;
+    }
+
+    if (strcmp(req.path, "/api/admin/me") == 0 && strcmp(req.method, "GET") == 0) {
+        char acc_esc[128], out[256];
+        if (!admin_token(&req)) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录管理员账号\"}"); return; }
+        json_escape(g_admin_account, acc_esc, sizeof acc_esc);
+        snprintf(out, sizeof out, "{\"admin\":{\"account\":\"%s\"}}", acc_esc);
+        respond_json(s, 200, "OK", out);
+        return;
+    }
+
+    if (strcmp(req.path, "/api/admin/password") == 0 && strcmp(req.method, "POST") == 0) {
+        char oldp[128] = {0}, newp[128] = {0}, oldhash[HASH_LEN] = {0};
+        int i;
+        if (!admin_token(&req)) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录管理员账号\"}"); return; }
+        if (!json_get_string(req.body, "oldPassword", oldp, sizeof oldp) ||
+            !json_get_string(req.body, "newPassword", newp, sizeof newp)) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"请填写原密码和新密码\"}");
+            return;
+        }
+        hash_to_str(oldp, oldhash, sizeof oldhash);
+        if (strcmp(oldhash, g_admin_hash) != 0) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"原密码不正确\"}");
+            return;
+        }
+        if (strlen(newp) < 6 || strlen(newp) > 64) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"新密码长度需为 6~64 位\"}");
+            return;
+        }
+        hash_to_str(newp, g_admin_hash, sizeof g_admin_hash);
+        save_admin();
+        for (i = 0; i < g_token_count; ) {
+            if (g_tokens[i].is_admin && strcmp(g_tokens[i].token, req.auth) != 0) {
+                int j;
+                for (j = i; j + 1 < g_token_count; j++) g_tokens[j] = g_tokens[j + 1];
+                g_token_count--;
+            } else i++;
+        }
+        save_tokens();
+        respond_json(s, 200, "OK", "{\"ok\":true}");
+        return;
+    }
+
+    if (strcmp(req.path, "/api/admin/overview") == 0 && strcmp(req.method, "GET") == 0) {
+        const char *dv;
+        int days = 7;
+        if (!admin_token(&req)) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录管理员账号\"}"); return; }
+        dv = query_value(&req, "days");
+        if (dv && *dv) days = atoi(dv);
+        output_admin_overview(s, days);
+        return;
+    }
+
+    if (strcmp(req.path, "/api/admin/orders") == 0 && strcmp(req.method, "GET") == 0) {
+        if (!admin_token(&req)) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录管理员账号\"}"); return; }
+        output_admin_orders(s);
+        return;
+    }
+
+    if (strcmp(req.path, "/api/admin/order/action") == 0 && strcmp(req.method, "POST") == 0) {
+        char id[ORDER_ID_LEN] = {0}, action[16] = {0};
+        Order *o = NULL;
+        int i;
+        if (!admin_token(&req)) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录管理员账号\"}"); return; }
+        if (!json_get_string(req.body, "id", id, sizeof id) ||
+            !json_get_string(req.body, "action", action, sizeof action)) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"参数错误\"}");
+            return;
+        }
+        for (i = 0; i < g_order_count; i++) {
+            if (strcmp(g_orders[i].id, id) == 0) { o = &g_orders[i]; break; }
+        }
+        if (!o) { respond_json(s, 404, "Not Found", "{\"error\":\"订单不存在\"}"); return; }
+        if (strcmp(action, "ship") == 0 && strcmp(o->status, "pending") == 0) {
+            if (strcmp(o->pay_method, "alipay") == 0 && !o->paid) {
+                respond_json(s, 400, "Bad Request", "{\"error\":\"支付宝订单尚未支付，不能发货\"}");
+                return;
+            }
+            strcpy(o->status, "shipped");
+        } else if (strcmp(action, "receive") == 0 && strcmp(o->status, "shipped") == 0) {
+            if (strcmp(o->pay_method, "alipay") == 0) {
+                if (!o->paid) {
+                    respond_json(s, 400, "Bad Request", "{\"error\":\"支付宝订单尚未支付\"}");
+                    return;
+                }
+            } else {
+                User *buyer = find_user(o->account);
+                long long cost = (long long)o->total * 100;
+                if (!buyer) { respond_json(s, 404, "Not Found", "{\"error\":\"订单用户不存在\"}"); return; }
+                if (buyer->balance < cost) {
+                    char msg[256];
+                    snprintf(msg, sizeof msg,
+                        "{\"error\":\"用户余额不足，需支付 ¥%lld.%02lld，当前余额 ¥%lld.%02lld\"}",
+                        cost / 100, cost % 100, buyer->balance / 100, buyer->balance % 100);
+                    respond_json(s, 400, "Bad Request", msg);
+                    return;
+                }
+                buyer->balance -= cost;
+                save_users();
+            }
+            strcpy(o->status, "done");
+        } else if (strcmp(action, "cancel") == 0 && strcmp(o->status, "pending") == 0) {
+            if (strcmp(o->pay_method, "alipay") == 0 && o->paid) {
+                respond_json(s, 400, "Bad Request", "{\"error\":\"订单已支付，暂不支持取消\"}");
+                return;
+            }
+            strcpy(o->status, "cancelled");
+            stock_adjust_items(o->items, +1);
+        } else {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"当前订单状态不可执行该操作\"}");
+            return;
+        }
+        save_orders();
+        {
+            char obj[4096], out[4600];
+            output_admin_order_obj(o, obj, sizeof obj);
+            snprintf(out, sizeof out, "{\"ok\":true,\"order\":%s}", obj);
+            respond_json(s, 200, "OK", out);
+        }
+        return;
+    }
+
+    if (strcmp(req.path, "/api/admin/products") == 0 && strcmp(req.method, "GET") == 0) {
+        if (!admin_token(&req)) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录管理员账号\"}"); return; }
+        output_admin_products(s);
+        return;
+    }
+
+    if (strcmp(req.path, "/api/admin/product/update") == 0 && strcmp(req.method, "POST") == 0) {
+        char id[32] = {0};
+        int v, changed = 0;
+        Product *p;
+        if (!admin_token(&req)) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录管理员账号\"}"); return; }
+        if (!json_get_string(req.body, "id", id, sizeof id) || !(p = find_product(id))) {
+            respond_json(s, 404, "Not Found", "{\"error\":\"商品不存在\"}");
+            return;
+        }
+        if (json_get_int(req.body, "price", &v)) {
+            if (v < 1 || v > 1000000) { respond_json(s, 400, "Bad Request", "{\"error\":\"售价需在 1 ~ 1,000,000 元之间\"}"); return; }
+            p->price = v; changed = 1;
+        }
+        if (json_get_int(req.body, "oldPrice", &v)) {
+            if (v < 0 || v > 1000000) { respond_json(s, 400, "Bad Request", "{\"error\":\"原价需在 0 ~ 1,000,000 元之间\"}"); return; }
+            p->old_price = v; changed = 1;
+        }
+        if (json_get_int(req.body, "stock", &v)) {
+            if (v < 0 || v > 10000000) { respond_json(s, 400, "Bad Request", "{\"error\":\"库存需在 0 ~ 10,000,000 之间\"}"); return; }
+            p->stock = v; changed = 1;
+        }
+        if (!changed) { respond_json(s, 400, "Bad Request", "{\"error\":\"没有需要保存的修改\"}"); return; }
+        save_products();
+        {
+            char obj[1024], out[1280];
+            output_product_obj(p, obj, sizeof obj);
+            snprintf(out, sizeof out, "{\"ok\":true,\"product\":%s}", obj);
+            respond_json(s, 200, "OK", out);
+        }
+        return;
+    }
+
+    if (strcmp(req.path, "/api/admin/users") == 0 && strcmp(req.method, "GET") == 0) {
+        if (!admin_token(&req)) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录管理员账号\"}"); return; }
+        output_admin_users(s);
+        return;
+    }
+
+    if (strcmp(req.path, "/api/admin/user/update") == 0 && strcmp(req.method, "POST") == 0) {
+        char account[ACC_LEN] = {0}, name[NAME_LEN] = {0}, phone[PHONE_LEN] = {0}, id_no[IDNO_LEN] = {0};
+        User *u;
+        if (!admin_token(&req)) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录管理员账号\"}"); return; }
+        if (!json_get_string(req.body, "account", account, sizeof account) || !(u = find_user(account))) {
+            respond_json(s, 404, "Not Found", "{\"error\":\"用户不存在\"}");
+            return;
+        }
+        if (!json_get_string(req.body, "name", name, sizeof name) ||
+            !json_get_string(req.body, "phone", phone, sizeof phone)) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"请填写用户名称和手机号\"}");
+            return;
+        }
+        json_get_string(req.body, "idNo", id_no, sizeof id_no);
+        if (!name[0] || strlen(name) > 20) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"用户名称请控制在 1~20 个字符\"}");
+            return;
+        }
+        if (phone[0] && (strlen(phone) < 6 || strlen(phone) > 15 || strspn(phone, "0123456789+- ") != strlen(phone))) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"手机号格式不正确\"}");
+            return;
+        }
+        if (id_no[0]) {
+            size_t len = strlen(id_no), k;
+            int ok = (len == 15 || len == 18);
+            for (k = 0; ok && k < len; k++) {
+                char ch = id_no[k];
+                if (!isdigit((unsigned char)ch) && !(k == len - 1 && (ch == 'X' || ch == 'x'))) ok = 0;
+            }
+            if (!ok) {
+                respond_json(s, 400, "Bad Request", "{\"error\":\"请输入正确的 15 位或 18 位居民身份证号码\"}");
+                return;
+            }
+        }
+        clean_field(name); clean_field(phone); clean_field(id_no);
+        strncpy(u->name, name, NAME_LEN - 1); u->name[NAME_LEN - 1] = 0;
+        strncpy(u->phone, phone, PHONE_LEN - 1); u->phone[PHONE_LEN - 1] = 0;
+        strncpy(u->id_no, id_no, IDNO_LEN - 1); u->id_no[IDNO_LEN - 1] = 0;
+        save_users();
+        respond_json(s, 200, "OK", "{\"ok\":true}");
+        return;
+    }
+
+    if (strcmp(req.path, "/api/admin/user/balance") == 0 && strcmp(req.method, "POST") == 0) {
+        char account[ACC_LEN] = {0};
+        int delta = 0;
+        User *u;
+        long long next;
+        if (!admin_token(&req)) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录管理员账号\"}"); return; }
+        if (!json_get_string(req.body, "account", account, sizeof account) || !(u = find_user(account))) {
+            respond_json(s, 404, "Not Found", "{\"error\":\"用户不存在\"}");
+            return;
+        }
+        if (!json_get_int(req.body, "deltaCents", &delta) || delta == 0) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"请输入要调整的余额金额（正数增加，负数扣减）\"}");
+            return;
+        }
+        if (delta > 1000000000 || delta < -1000000000) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"单次调整金额不能超过 ¥10,000,000\"}");
+            return;
+        }
+        next = u->balance + (long long)delta;
+        if (next < 0) {
+            respond_json(s, 400, "Bad Request", "{\"error\":\"扣减后余额不能小于 0\"}");
+            return;
+        }
+        u->balance = next;
+        save_users();
+        {
+            char out[256];
+            snprintf(out, sizeof out, "{\"ok\":true,\"balanceCents\":%lld,\"balance\":%lld.%02lld}",
+                u->balance, u->balance / 100, (u->balance % 100 + 100) % 100);
+            respond_json(s, 200, "OK", out);
+        }
+        return;
+    }
+
+    if (strcmp(req.path, "/api/admin/recharges") == 0 && strcmp(req.method, "GET") == 0) {
+        if (!admin_token(&req)) { respond_json(s, 401, "Unauthorized", "{\"error\":\"请先登录管理员账号\"}"); return; }
+        output_admin_recharges(s);
         return;
     }
 
@@ -1904,6 +2711,7 @@ static void handle_client(sock_t s) {
                 return;
             }
             strcpy(o->status, "cancelled");
+            stock_adjust_items(o->items, +1);
         } else {
             respond_json(s, 400, "Bad Request", "{\"error\":\"当前订单状态不可执行该操作\"}");
             return;
@@ -2020,6 +2828,12 @@ static void handle_client(sock_t s) {
         o->paid = 0;
         o->trade_no[0] = 0;
         g_order_count++;
+        if (!stock_adjust_items(o->items, -1)) {
+            g_order_count--;
+            memset(o, 0, sizeof *o);
+            respond_json(s, 400, "Bad Request", "{\"error\":\"库存不足，请刷新商品后重试\"}");
+            return;
+        }
 
         if (strcmp(o->pay_method, "alipay") == 0) {
             char qr[2048], err[512], qr_esc[4096], err_esc[1024];
@@ -2043,6 +2857,7 @@ static void handle_client(sock_t s) {
                 if (!alipay_error_retryable(err)) break;
             }
             if (!ok) {
+                stock_adjust_items(o->items, +1);
                 g_order_count--;
                 memset(o, 0, sizeof *o);
                 json_escape(err, err_esc, sizeof err_esc);
@@ -2103,6 +2918,8 @@ int main(int argc, char **argv) {
 
     srand((unsigned)time(NULL));
     load_users();
+    load_admin();
+    load_products();
     load_tokens();
     load_carts();
     load_addresses();

@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="极客选品商家后台 - 订单、商品、用户与充值管理">
+  <title>商家后台 · 极客选品</title>
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body>
+  <!-- 管理员登录 -->
+  <div class="login-view" id="loginView">
+    <div class="login-card">
+      <div class="login-brand">
+        <span class="brand-mark">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5v-9Z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg>
+        </span>
+        <div>
+          <strong>极客选品</strong>
+          <span>GEEK SELECT · ADMIN</span>
+        </div>
+      </div>
+      <h1>商家后台</h1>
+      <p class="login-desc">登录后可查看经营数据、处理订单、维护商品与用户信息。</p>
+      <form id="loginForm" autocomplete="off">
+        <label class="field">
+          <span>管理员账号</span>
+          <input type="text" id="loginAccount" value="admin" placeholder="请输入管理员账号" required>
+        </label>
+        <label class="field">
+          <span>密码</span>
+          <input type="password" id="loginPassword" placeholder="请输入管理员密码" required>
+        </label>
+        <p class="form-error hidden" id="loginError"></p>
+        <button type="submit" class="btn btn-primary btn-block" id="loginSubmit">登录后台</button>
+      </form>
+      <div class="login-tip">
+        <div>仅限商家管理员登录，请勿向他人泄露账号和密码。</div>
+        <div>首次登录后请及时点击右上角「修改密码」更换初始密码。</div>
+      </div>
+      <a class="back-link" href="index.html">← 返回商城首页</a>
+    </div>
+  </div>
+
+  <!-- 后台主界面 -->
+  <div class="app hidden" id="appView">
+    <aside class="sidebar" id="sidebar">
+      <div class="side-brand">
+        <span class="brand-mark">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5v-9Z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg>
+        </span>
+        <div>
+          <strong>极客选品</strong>
+          <small>商家管理后台</small>
+        </div>
+      </div>
+      <nav class="side-nav" aria-label="后台导航">
+        <div class="nav-group">概览</div>
+        <button type="button" class="nav-item active" data-page="dashboard">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/></svg>
+          <span>数据看板</span>
+        </button>
+
+        <div class="nav-group">交易</div>
+        <button type="button" class="nav-item" data-page="orders">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l1 18H5L6 3Z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
+          <span>订单管理</span>
+          <em class="nav-badge hidden" id="orderPendingBadge">0</em>
+        </button>
+        <button type="button" class="nav-item" data-page="recharges">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 9.5h19M16 15h2"/></svg>
+          <span>充值记录</span>
+        </button>
+
+        <div class="nav-group">商品与用户</div>
+        <button type="button" class="nav-item" data-page="products">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5v-9Z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg>
+          <span>商品管理</span>
+        </button>
+        <button type="button" class="nav-item" data-page="users">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
+          <span>用户管理</span>
+        </button>
+      </nav>
+      <div class="side-foot">
+        <a href="index.html" class="side-link">← 返回商城</a>
+        <button type="button" class="side-link" id="logoutSideBtn">退出登录</button>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="打开导航">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          </button>
+          <div>
+            <h1 id="pageTitle">数据看板</h1>
+            <p id="pageSubtitle">基于后端真实订单 / 用户 / 商品数据实时聚合</p>
+          </div>
+        </div>
+        <div class="top-actions">
+          <span class="admin-chip"><i></i><span id="adminName">管理员</span></span>
+          <button type="button" class="btn btn-outline btn-sm" id="passwordBtn">修改密码</button>
+          <button type="button" class="btn btn-outline btn-sm" id="refreshBtn">刷新数据</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="logoutBtn">退出</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- 数据看板 -->
+        <section class="page" id="page-dashboard">
+          <div class="page-toolbar">
+            <div class="toolbar-note">数据来自当前后端保存的真实记录，订单支付金额按已完成/已付款订单统计。</div>
+            <div class="toolbar-actions">
+              <label class="select-wrap">
+                <span>统计周期</span>
+                <select id="daysSelect">
+                  <option value="7" selected>近 7 天</option>
+                  <option value="14">近 14 天</option>
+                  <option value="30">近 30 天</option>
+                </select>
+              </label>
+              <button type="button" class="btn btn-primary btn-sm" id="dashboardRefreshBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg>
+                刷新数据
+              </button>
+            </div>
+          </div>
+
+          <div class="kpi-grid" id="kpiGrid">
+            <div class="kpi-card kpi-blue">
+              <div class="kpi-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l1 18H5L6 3Z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg></div>
+              <div class="kpi-body"><span>订单总数</span><strong id="kpiOrders">—</strong><small id="kpiOrdersSub">—</small></div>
+            </div>
+            <div class="kpi-card kpi-red">
+              <div class="kpi-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 6.5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></div>
+              <div class="kpi-body"><span>支付金额</span><strong id="kpiPaid">—</strong><small id="kpiPaidSub">—</small></div>
+            </div>
+            <div class="kpi-card kpi-orange">
+              <div class="kpi-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h11v10H3zM14 10h4l3 3v4h-7z"/><circle cx="7" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/></svg></div>
+              <div class="kpi-body"><span>待发货订单</span><strong id="kpiPending">—</strong><small id="kpiPendingSub">—</small></div>
+            </div>
+            <div class="kpi-card kpi-green">
+              <div class="kpi-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg></div>
+              <div class="kpi-body"><span>注册用户</span><strong id="kpiUsers">—</strong><small id="kpiUsersSub">—</small></div>
+            </div>
+          </div>
+
+          <div class="chart-grid">
+            <div class="card chart-card">
+              <div class="card-head">
+                <div><h2>销售趋势</h2><p>按日统计支付金额与订单数</p></div>
+                <div class="legend-inline">
+                  <span><i class="legend-line"></i>支付金额</span>
+                  <span><i class="legend-bar"></i>订单数</span>
+                </div>
+              </div>
+              <div class="chart-box" id="trendChart"><div class="loading-box">正在加载数据…</div></div>
+            </div>
+            <div class="card chart-card">
+              <div class="card-head">
+                <div><h2>订单状态分布</h2><p>当前全部订单状态占比</p></div>
+              </div>
+              <div class="donut-wrap" id="statusChart"><div class="loading-box">正在加载数据…</div></div>
+            </div>
+          </div>
+
+          <div class="ranking-grid">
+            <div class="card">
+              <div class="card-head">
+                <div><h2>热销商品排行</h2><p>有效支付订单 Top 8</p></div>
+              </div>
+              <div class="ranking-list" id="topProducts"><div class="loading-box">正在加载数据…</div></div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <div><h2>用户消费排行</h2><p>有效支付金额 Top 8</p></div>
+              </div>
+              <div class="ranking-list" id="topUsers"><div class="loading-box">正在加载数据…</div></div>
+            </div>
+          </div>
+
+          <div class="card recent-card">
+            <div class="card-head">
+              <div><h2>最近订单</h2><p>最新 6 笔订单动态</p></div>
+              <button type="button" class="text-link" id="viewAllOrdersBtn">查看全部订单 →</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table compact">
+                <thead><tr><th>订单号</th><th>用户</th><th>商品</th><th>金额</th><th>状态</th><th>下单时间</th></tr></thead>
+                <tbody id="recentOrdersBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 订单管理 -->
+        <section class="page hidden" id="page-orders">
+          <div class="card">
+            <div class="list-toolbar">
+              <div class="toolbar-left">
+                <label class="search-input">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                  <input type="search" id="orderSearch" placeholder="搜索订单号、用户、收货人、手机号…">
+                </label>
+                <select id="orderStatusFilter" class="filter-select">
+                  <option value="all">全部状态</option>
+                  <option value="unpaid">待支付</option>
+                  <option value="pending_ship">待发货</option>
+                  <option value="shipped">已发货</option>
+                  <option value="done">已完成</option>
+                  <option value="cancelled">已取消</option>
+                </select>
+              </div>
+              <div class="toolbar-right">
+                <span class="count-text" id="orderCountText">共 0 笔订单</span>
+                <button type="button" class="btn btn-outline btn-sm" id="ordersRefreshBtn">刷新</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>订单号 / 时间</th><th>下单用户</th><th>商品信息</th><th>金额 / 支付</th><th>状态</th><th>操作</th></tr>
+                </thead>
+                <tbody id="ordersBody"></tbody>
+              </table>
+            </div>
+            <div class="pagination" id="ordersPagination"></div>
+          </div>
+        </section>
+
+        <!-- 商品管理 -->
+        <section class="page hidden" id="page-products">
+          <div class="mini-stats" id="productStats"></div>
+          <div class="card">
+            <div class="list-toolbar">
+              <div class="toolbar-left"><div class="toolbar-note">修改价格和库存后会立即同步到商城前台；下单会自动扣减库存，取消订单会恢复库存。</div></div>
+              <div class="toolbar-right"><button type="button" class="btn btn-outline btn-sm" id="productsRefreshBtn">刷新</button></div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>商品</th><th>分类</th><th>售价</th><th>原价</th><th>库存</th><th>有效销量</th><th>销售额</th><th>操作</th></tr>
+                </thead>
+                <tbody id="productsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 用户管理 -->
+        <section class="page hidden" id="page-users">
+          <div class="mini-stats" id="userStats"></div>
+          <div class="card">
+            <div class="list-toolbar">
+              <div class="toolbar-left">
+                <label class="search-input">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                  <input type="search" id="userSearch" placeholder="搜索账号、昵称、手机号、UID…">
+                </label>
+              </div>
+              <div class="toolbar-right">
+                <span class="count-text" id="userCountText">共 0 位用户</span>
+                <button type="button" class="btn btn-outline btn-sm" id="usersRefreshBtn">刷新</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>用户</th><th>账号 / UID</th><th>手机号</th><th>账户余额</th><th>订单数</th><th>消费金额</th><th>最近下单</th><th>操作</th></tr>
+                </thead>
+                <tbody id="usersBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 充值记录 -->
+        <section class="page hidden" id="page-recharges">
+          <div class="mini-stats" id="rechargeStats"></div>
+          <div class="card">
+            <div class="list-toolbar">
+              <div class="toolbar-left"><div class="toolbar-note">展示用户通过支付宝沙箱扫码充值的记录，到账金额已自动计入用户余额。</div></div>
+              <div class="toolbar-right"><button type="button" class="btn btn-outline btn-sm" id="rechargesRefreshBtn">刷新</button></div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>充值单号</th><th>充值用户</th><th>充值金额</th><th>状态</th><th>支付宝交易号</th><th>创建时间</th></tr>
+                </thead>
+                <tbody id="rechargesBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- 修改密码弹窗 -->
+  <div class="modal-overlay hidden" id="passwordModal">
+    <div class="modal-card modal-sm">
+      <div class="modal-head"><h3>修改管理员密码</h3><button type="button" class="modal-close" data-close="passwordModal">&times;</button></div>
+      <form id="passwordForm" class="modal-body" autocomplete="off">
+        <label class="field"><span>原密码</span><input type="password" id="oldPassword" required></label>
+        <label class="field"><span>新密码</span><input type="password" id="newPassword" placeholder="6~64 位字符" required minlength="6"></label>
+        <label class="field"><span>确认新密码</span><input type="password" id="confirmPassword" required minlength="6"></label>
+        <p class="form-error hidden" id="passwordError"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close="passwordModal">取消</button>
+          <button type="submit" class="btn btn-primary">保存新密码</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 订单详情弹窗 -->
+  <div class="modal-overlay hidden" id="orderModal">
+    <div class="modal-card modal-lg">
+      <div class="modal-head"><h3>订单详情</h3><button type="button" class="modal-close" data-close="orderModal">&times;</button></div>
+      <div class="modal-body" id="orderDetailBody"></div>
+    </div>
+  </div>
+
+  <!-- 商品编辑弹窗 -->
+  <div class="modal-overlay hidden" id="productModal">
+    <div class="modal-card modal-md">
+      <div class="modal-head"><h3>编辑商品</h3><button type="button" class="modal-close" data-close="productModal">&times;</button></div>
+      <form id="productForm" class="modal-body" autocomplete="off">
+        <input type="hidden" id="productEditId">
+        <div class="edit-product-head" id="productEditHead"></div>
+        <div class="form-grid-2">
+          <label class="field"><span>售价（元）</span><input type="number" id="productPrice" min="1" max="1000000" step="1" required></label>
+          <label class="field"><span>原价（元）</span><input type="number" id="productOldPrice" min="0" max="1000000" step="1" required></label>
+        </div>
+        <label class="field"><span>库存数量</span><input type="number" id="productStock" min="0" max="10000000" step="1" required></label>
+        <p class="field-hint">库存小于等于 20 时会在商品列表中标记「库存预警」。</p>
+        <p class="form-error hidden" id="productError"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close="productModal">取消</button>
+          <button type="submit" class="btn btn-primary">保存修改</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 用户资料编辑弹窗 -->
+  <div class="modal-overlay hidden" id="userModal">
+    <div class="modal-card modal-md">
+      <div class="modal-head"><h3>编辑用户资料</h3><button type="button" class="modal-close" data-close="userModal">&times;</button></div>
+      <form id="userForm" class="modal-body" autocomplete="off">
+        <input type="hidden" id="userEditAccount">
+        <div class="profile-line"><span>登录账号</span><b id="userEditAccountLabel">—</b></div>
+        <label class="field"><span>用户名称</span><input type="text" id="userNameInput" maxlength="20" required></label>
+        <label class="field"><span>手机号</span><input type="text" id="userPhoneInput" maxlength="15"></label>
+        <label class="field"><span>身份证号码（选填）</span><input type="text" id="userIdNoInput" maxlength="18" placeholder="15 位或 18 位身份证号码"></label>
+        <p class="form-error hidden" id="userError"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close="userModal">取消</button>
+          <button type="submit" class="btn btn-primary">保存资料</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 余额调整弹窗 -->
+  <div class="modal-overlay hidden" id="balanceModal">
+    <div class="modal-card modal-sm">
+      <div class="modal-head"><h3>调整账户余额</h3><button type="button" class="modal-close" data-close="balanceModal">&times;</button></div>
+      <form id="balanceForm" class="modal-body" autocomplete="off">
+        <input type="hidden" id="balanceAccount">
+        <div class="profile-line"><span>用户</span><b id="balanceUserLabel">—</b></div>
+        <div class="balance-current">当前余额 <strong id="balanceCurrent">¥0.00</strong></div>
+        <label class="field"><span>调整金额（元，正数增加 / 负数扣减）</span><input type="number" id="balanceDelta" step="0.01" placeholder="例如 100 或 -50" required></label>
+        <div class="quick-amounts">
+          <button type="button" data-delta="100">+100</button>
+          <button type="button" data-delta="500">+500</button>
+          <button type="button" data-delta="-100">-100</button>
+        </div>
+        <p class="field-hint" id="balancePreview">调整后余额：—</p>
+        <p class="form-error hidden" id="balanceError"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close="balanceModal">取消</button>
+          <button type="submit" class="btn btn-primary">确认调整</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 通用确认弹窗 -->
+  <div class="modal-overlay hidden" id="confirmModal">
+    <div class="modal-card modal-sm">
+      <div class="modal-head"><h3 id="confirmTitle">确认操作</h3><button type="button" class="modal-close" data-close="confirmModal">&times;</button></div>
+      <div class="modal-body">
+        <p class="confirm-message" id="confirmMessage">确定要执行该操作吗？</p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close="confirmModal">取消</button>
+          <button type="button" class="btn btn-danger" id="confirmOkBtn">确认</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="config.js"></script>
+  <script src="admin.js"></script>
+</body>
+</html>
