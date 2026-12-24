@@ -30,7 +30,7 @@
  *   POST   /api/wallet/recharge/qrcode {"amountCents":10000} 生成支付宝扫码充值二维码
  *   GET    /api/wallet/recharge/status?id=RC...  查询充值是否到账（轮询，到账后自动加余额）
  *   POST   /api/wallet/withdraw {"amountCents":10000} 从演示余额提现
- *   POST   /api/orders/action   {"id":"GS...","action":"ship|receive|cancel"}   (余额支付订单 receive 时从账户余额扣除订单金额；支付宝已支付订单不重复扣余额)
+ *   POST   /api/orders/action   {"id":"GS...","action":"receive|cancel"}   (发货仅限商家后台操作；余额支付订单 receive 时从账户余额扣除订单金额；支付宝已支付订单不重复扣余额)
  *
  * 商家后台 API（需管理员 token）:
  *   POST   /api/admin/login      {"account":"admin","password":"admin123"}
@@ -2676,13 +2676,11 @@ static void handle_client(sock_t s) {
             }
         }
         if (!o) { respond_json(s, 404, "Not Found", "{\"error\":\"订单不存在\"}"); return; }
-        if (strcmp(action, "ship") == 0 && strcmp(o->status, "pending") == 0) {
-            if (strcmp(o->pay_method, "alipay") == 0 && !o->paid) {
-                respond_json(s, 400, "Bad Request", "{\"error\":\"支付宝订单尚未支付，不能发货\"}");
-                return;
-            }
-            strcpy(o->status, "shipped");
-        } else if (strcmp(action, "receive") == 0 && strcmp(o->status, "shipped") == 0) {
+        if (strcmp(action, "ship") == 0) {
+            respond_json(s, 403, "Forbidden", "{\"error\":\"订单发货由商家在后台处理\"}");
+            return;
+        }
+        if (strcmp(action, "receive") == 0 && strcmp(o->status, "shipped") == 0) {
             if (strcmp(o->pay_method, "alipay") == 0) {
                 if (!o->paid) {
                     respond_json(s, 400, "Bad Request", "{\"error\":\"支付宝订单尚未支付\"}");

@@ -668,14 +668,15 @@
         actions = `<button type="button" class="btn btn-primary btn-sm" data-order-act="pay" data-id="${esc(o.id)}">去支付</button>
                    <button type="button" class="btn btn-ghost btn-sm" data-order-act="cancel" data-id="${esc(o.id)}">取消订单</button>`;
       } else if (o.status === 'pending') {
-        actions = `<button type="button" class="btn btn-outline btn-sm" data-order-act="ship" data-id="${esc(o.id)}">模拟发货</button>
-                   <button type="button" class="btn btn-ghost btn-sm" data-order-act="cancel" data-id="${esc(o.id)}">取消订单</button>`;
+        actions = `<button type="button" class="btn btn-ghost btn-sm" data-order-act="cancel" data-id="${esc(o.id)}">取消订单</button>`;
       } else if (o.status === 'shipped') {
         actions = `<button type="button" class="btn btn-primary btn-sm" data-order-act="receive" data-id="${esc(o.id)}">确认收货</button>`;
       }
       let payHint = '';
       if (unpaidAlipay) {
         payHint = '<p class="order-pay-hint">订单待支付，请点击“去支付”并扫码完成支付宝付款</p>';
+      } else if (o.status === 'pending') {
+        payHint = '<p class="order-pay-hint">等待商家后台发货，发货后可在订单中确认收货</p>';
       } else if (o.status === 'shipped') {
         payHint = (isAlipay && o.paid)
           ? '<p class="order-pay-hint paid">支付宝已支付；确认收货后不再从账户余额扣款</p>'
@@ -745,7 +746,7 @@
           if (accountInfo) fetchAccount().catch(() => {});
         }
       } else {
-        toast(action === 'ship' ? '已模拟发货' : '订单已取消');
+        toast('订单已取消');
       }
     } catch (e) { toast(e.message); }
   }
