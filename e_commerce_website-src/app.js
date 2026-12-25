@@ -12,6 +12,8 @@
   const TOKEN_KEY = 'geekselect_token_v1';
   const SESSION_KEY = 'geekselect_session_v1';
   const COUPON_KEY = 'geekselect_coupons_v1';
+  const NOTIFY_SHIPPED_KEY = 'geekselect_shipping_notified_v1';
+  const NOTIFY_UNREAD_KEY = 'geekselect_shipping_unread_v1';
 
   let products = [];
   let cart = { items: [], total: 0, count: 0 };
@@ -33,6 +35,11 @@
   let payChecking = false;
   let payMode = 'order'; // 'order' | 'recharge'
   let payRechargeAmount = 0;
+  let orderNotifyTimer = null;
+  let unreadShipped = (function () {
+    const list = localRead(NOTIFY_UNREAD_KEY, []);
+    return Array.isArray(list) ? list.filter((id) => typeof id === 'string') : [];
+  })();
 
   const ORDER_STATUS = {
     pending: { text: '待发货', cls: 'pending' },
@@ -111,6 +118,10 @@
     orders = [];
     accountInfo = null;
     accountPanel = 'view';
+    stopOrderNotifyPolling();
+    unreadShipped = [];
+    localWrite(NOTIFY_UNREAD_KEY, unreadShipped);
+    renderNotifyBadge();
     const accOverlay = $('#accountOverlay');
     if (accOverlay) accOverlay.classList.add('hidden');
     updateAuthUI();
@@ -663,7 +674,11 @@
       box.innerHTML = '<div class="mini-empty">还没有订单，去挑选喜欢的商品吧</div>';
       return;
     }
-    box.innerHTML = orders.map((o) => {
+    const shippedOrders = orders.filter((o) => o.status === 'shipped');
+    const notifyBar = shippedOrders.length
+      ? '<div class="order-notify-bar">📦 发货通知：您有 ' + shippedOrders.length + ' 笔订单已发货，请及时查收并确认收货</div>'
+      : '';
+    box.innerHTML = notifyBar + orders.map((o) => {
       const isAlipay = o.payMethod === 'alipay';
       const unpaidAlipay = isAlipay && !o.paid && o.status === 'pending';
       const st = unpaidAlipay ? { text: '待支付', cls: 'unpaid' } : (ORDER_STATUS[o.status] || { text: o.status, cls: '' });
@@ -683,9 +698,11 @@
       } else if (o.status === 'pending') {
         payHint = '<p class="order-pay-hint">等待商家后台发货，发货后可在订单中确认收货</p>';
       } else if (o.status === 'shipped') {
-        payHint = (isAlipay && o.paid)
-          ? '<p class="order-pay-hint paid">支付宝已支付；确认收货后不再从账户余额扣款</p>'
-          : `<p class="order-pay-hint">确认收货后将从账户余额扣除 ${money(itemTotal || o.total)}</p>`;
+        payHint = '<p class="order-pay-hint shipped-hint">商家已发货，请收到商品后点击“确认收货”</p>' + (
+          (isAlipay && o.paid)
+            ? '<p class="order-pay-hint paid">支付宝已支付；确认收货后不再从账户余额扣款</p>'
+            : `<p class="order-pay-hint">确认收货后将从账户余额扣除 ${money(itemTotal || o.total)}</p>`
+        );
       } else if (o.status === 'done') {
         payHint = (isAlipay && o.paid)
           ? `<p class="order-pay-hint paid">已通过支付宝支付 ${money(itemTotal || o.total)}</p>`
@@ -717,6 +734,77 @@
     }).join('');
   }
 
+  /* ---------------------- 发货通知 ---------------------- */
+  function renderNotifyBadge() {
+    const btn = $('#notifyBtn');
+    if (!btn) return;
+    const count = unreadShipped.length;
+    btn.classList.toggle('hidden', count === 0 || !getToken());
+    const badge = $('#notifyCount');
+    if (badge) badge.textContent = count > 99 ? '99+' : String(count);
+  }
+
+  function markShippedNoticesRead() {
+    if (!unreadShipped.length) return;
+    unreadShipped = [];
+    localWrite(NOTIFY_UNREAD_KEY, unreadShipped);
+    renderNotifyBadge();
+  }
+
+  function stopOrderNotifyPolling() {
+    if (orderNotifyTimer) {
+      clearInterval(orderNotifyTimer);
+      orderNotifyTimer = null;
+    }
+  }
+
+  async function refreshOrderNotifications(showToast) {
+    if (!getToken()) return;
+    try {
+      const data = await api('/api/orders', { auth: true });
+      const list = data.orders || [];
+      orders = list;
+      const notifiedRaw = localRead(NOTIFY_SHIPPED_KEY, []);
+      const notifiedSet = new Set(Array.isArray(notifiedRaw) ? notifiedRaw : []);
+      const newly = [];
+      list.forEach((o) => {
+        if (o.status === 'shipped' && !notifiedSet.has(o.id)) {
+          notifiedSet.add(o.id);
+          newly.push(o);
+        }
+      });
+      if (newly.length) {
+        localWrite(NOTIFY_SHIPPED_KEY, Array.from(notifiedSet));
+        newly.forEach((o) => {
+          if (unreadShipped.indexOf(o.id) === -1) unreadShipped.push(o.id);
+        });
+        localWrite(NOTIFY_UNREAD_KEY, unreadShipped);
+        if (showToast) {
+          const extra = newly.length > 1 ? ' 等 ' + newly.length + ' 笔订单' : '';
+          toast('发货通知：订单 ' + newly[0].id + extra + ' 已发货，请及时查收并确认收货');
+        }
+      }
+      const shippedIds = new Set(list.filter((o) => o.status === 'shipped').map((o) => o.id));
+      const filtered = unreadShipped.filter((id) => shippedIds.has(id));
+      if (filtered.length !== unreadShipped.length) {
+        unreadShipped = filtered;
+        localWrite(NOTIFY_UNREAD_KEY, unreadShipped);
+      }
+      renderNotifyBadge();
+      if (!$('#ordersOverlay').classList.contains('hidden')) renderOrders();
+    } catch (e) { /* 网络异常时静默，避免打断用户操作 */ }
+  }
+
+  function startOrderNotifyPolling() {
+    stopOrderNotifyPolling();
+    renderNotifyBadge();
+    if (!getToken()) return;
+    refreshOrderNotifications(true);
+    orderNotifyTimer = setInterval(() => {
+      if (!document.hidden) refreshOrderNotifications(true);
+    }, 8000);
+  }
+
   async function openOrders() {
     $('#ordersOverlay').classList.remove('hidden');
     document.body.style.overflow = 'hidden';
@@ -725,6 +813,7 @@
       const data = await api('/api/orders', { auth: true });
       orders = data.orders || [];
       renderOrders();
+      markShippedNoticesRead();
     } catch (e) {
       $('#ordersList').innerHTML = `<div class="mini-empty">${esc(e.message || '订单加载失败')}</div>`;
     }
@@ -742,6 +831,9 @@
       const data = await api('/api/orders/action', { method: 'POST', auth: true, body: { id: id, action: action } });
       orders = data.orders || [];
       renderOrders();
+      unreadShipped = unreadShipped.filter((x) => x !== id);
+      localWrite(NOTIFY_UNREAD_KEY, unreadShipped);
+      renderNotifyBadge();
       if (action === 'receive') {
         if (target && target.payMethod === 'alipay' && target.paid) {
           toast('已确认收货（支付宝已支付，未扣账户余额）');
@@ -1098,6 +1190,7 @@
     const session = getSession();
     $('#loginBtn').classList.toggle('hidden', !!session);
     $('#userMenu').classList.toggle('hidden', !session);
+    if (!session) $('#notifyBtn').classList.add('hidden');
     if (session) {
       $('#userAvatar').textContent = (session.name || session.account || 'G').slice(0, 1).toUpperCase();
       $('#userName').textContent = session.name || session.account;
@@ -1126,6 +1219,7 @@
       updateAuthUI();
       $('#authForm').reset();
       await refreshCart(true);
+      startOrderNotifyPolling();
       toast(authMode === 'login' ? '登录成功，欢迎回来' : '注册成功，新人礼包已发放');
     } catch (error) {
       err.textContent = error.message || '操作失败';
@@ -1219,6 +1313,7 @@
     });
 
     /* 购物车抽屉 */
+    $('#notifyBtn').addEventListener('click', openOrders);
     $('#cartBtn').addEventListener('click', openDrawer);
     $('#drawerClose').addEventListener('click', closeDrawer);
     $('#drawerOverlay').addEventListener('click', (e) => { if (e.target === $('#drawerOverlay')) closeDrawer(); });
@@ -1394,6 +1489,7 @@
         const me = await api('/api/auth/me', { auth: true });
         if (me && me.user) { localWrite(SESSION_KEY, me.user); updateAuthUI(); }
         await refreshCart(true);
+        startOrderNotifyPolling();
       } catch (e) { /* 401 时 api() 已清空登录态与购物车界面 */ }
     } else {
       clearSession();

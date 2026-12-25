@@ -541,6 +541,12 @@ img { display: block; max-width: 100%; }
 .order-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
 .order-pay-hint { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: #fff8eb; color: #b45309; font-size: 12px; line-height: 1.5; }
 .order-pay-hint.paid { background: #ecfdf5; color: #047857; }
+.order-pay-hint.shipped-hint { background: #eff6ff; color: #1d4ed8; font-weight: 600; margin-bottom: 6px; }
+.order-notify-bar {
+  padding: 10px 12px; margin-bottom: 12px; border-radius: 10px;
+  background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8;
+  font-size: 13px; font-weight: 600; line-height: 1.5;
+}
 
 /* 身份信息 / 账户余额 */
 .account-modal { width: min(560px, 100%); }

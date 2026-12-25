@@ -336,6 +336,20 @@ a { color: inherit; text-decoration: none; }
 .action-btn.danger:hover { background: #fff0f2; color: #c62032; }
 .action-btn.success { color: #159c63; }
 .action-btn.success:hover { background: #eafaf2; }
+.quick-ship-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  margin-top: 7px; height: 28px; padding: 0 12px; border: 0; border-radius: 7px;
+  background: #159c63; color: #fff; font-size: 12px; font-weight: 700; cursor: pointer;
+  box-shadow: 0 4px 10px rgba(21, 156, 99, .22);
+}
+.quick-ship-btn:hover { background: #0f8552; }
+.orders-table th:last-child, .orders-table td:last-child {
+  position: sticky; right: 0; z-index: 2; background: #fff;
+  box-shadow: -10px 0 14px -14px rgba(24, 38, 72, .35);
+}
+.orders-table th:last-child { background: #f8f9fd; }
+.orders-table tbody tr:hover td:last-child { background: #fafbff; }
+.orders-table td:last-child { min-width: 118px; }
 
 .pagination { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 14px 18px; border-top: 1px solid #eef1f7; color: #7e89a0; font-size: 12px; }
 .pagination button { height: 30px; min-width: 30px; padding: 0 9px; border-radius: 7px; border: 1px solid #dfe5f0; background: #fff; color: #4f5b74; font-size: 12px; }

@@ -523,7 +523,7 @@
         const firstName = items[0] ? items[0].name : '—';
         const extra = items.length > 1 ? ' 等 ' + items.length + ' 种商品' : '';
         let actions = '<button type="button" class="action-btn" data-order-action="detail" data-id="' + esc(o.id) + '">详情</button>';
-        if (o.status === 'pending') {
+        if (o.displayStatus === 'pending_ship') {
           actions += '<button type="button" class="action-btn success" data-order-action="ship" data-id="' + esc(o.id) + '">发货</button>';
           actions += '<button type="button" class="action-btn danger" data-order-action="cancel" data-id="' + esc(o.id) + '">取消</button>';
         } else if (o.status === 'shipped') {
@@ -534,7 +534,11 @@
           '<td><div class="user-cell"><span class="avatar-mini">' + esc(String(o.buyerName || o.account || 'U').charAt(0)) + '</span><div><span class="cell-strong">' + esc(o.buyerName || o.account) + '</span><span class="cell-sub">账号：' + esc(o.account) + '</span></div></div></td>' +
           '<td><div class="item-stack"><div class="item-thumbs">' + thumbs + '</div><div class="item-summary"><b>' + esc(firstName + extra) + '</b><small>共 ' + Number(o.count || 0) + ' 件商品</small></div></div></td>' +
           '<td><span class="money">' + moneyFromCents(Number(o.total || 0) * 100) + '</span><span class="cell-sub">' + payMethodBadge(o.payMethod) + '</span></td>' +
-          '<td>' + statusBadge(o.displayStatus) + '</td>' +
+          '<td>' + statusBadge(o.displayStatus) +
+            (o.displayStatus === 'pending_ship'
+              ? '<button type="button" class="quick-ship-btn" data-order-action="ship" data-id="' + esc(o.id) + '">立即发货</button>'
+              : '') +
+            '</td>' +
           '<td><div class="row-actions">' + actions + '</div></td>' +
           '</tr>';
       }).join('');
@@ -601,7 +605,7 @@
 
     const addr = order.address || {};
     const actions = [];
-    if (order.status === 'pending') {
+    if (order.displayStatus === 'pending_ship') {
       actions.push('<button type="button" class="btn btn-primary btn-sm" data-detail-action="ship">发货</button>');
       actions.push('<button type="button" class="btn btn-danger btn-sm" data-detail-action="cancel">取消订单</button>');
     } else if (order.status === 'shipped') {
