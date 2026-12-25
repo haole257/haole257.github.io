@@ -195,8 +195,13 @@
   }
 
   function showApiError() {
-    $('#productGrid').innerHTML = '<div class="api-error">商品数据加载失败，请确认 C 后端已启动且 config.js 中的 API 地址正确。</div>';
-    $('#flashGrid').innerHTML = '<div class="api-error">活动商品加载失败</div>';
+    const cfg = window.ECOM_CONFIG || {};
+    const localUrl = cfg.localAppUrl || '';
+    const tip = localUrl
+      ? '<br><a href="' + localUrl + '" style="color:#2563eb;font-weight:600">点击进入可用地址 ' + localUrl + '</a>'
+      : '';
+    $('#productGrid').innerHTML = '<div class="api-error">商品数据加载失败，请确认 C 后端已启动且 config.js 中的 API 地址正确。' + tip + '</div>';
+    $('#flashGrid').innerHTML = '<div class="api-error">活动商品加载失败' + tip + '</div>';
   }
 
   function setCategory(id) {

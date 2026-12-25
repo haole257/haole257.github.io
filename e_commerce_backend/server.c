@@ -1845,6 +1845,75 @@ static void output_admin_recharges(sock_t s) {
     respond_json(s, 200, "OK", out);
 }
 
+static const char *mime_for_path(const char *path) {
+    const char *dot = strrchr(path, '.');
+    if (!dot) return "application/octet-stream";
+    if (str_ncmp_ci(dot, ".html", 5) == 0) return "text/html; charset=utf-8";
+    if (str_ncmp_ci(dot, ".css", 4) == 0) return "text/css; charset=utf-8";
+    if (str_ncmp_ci(dot, ".js", 3) == 0) return "application/javascript; charset=utf-8";
+    if (str_ncmp_ci(dot, ".json", 5) == 0) return "application/json; charset=utf-8";
+    if (str_ncmp_ci(dot, ".png", 4) == 0) return "image/png";
+    if (str_ncmp_ci(dot, ".jpg", 4) == 0 || str_ncmp_ci(dot, ".jpeg", 5) == 0) return "image/jpeg";
+    if (str_ncmp_ci(dot, ".gif", 4) == 0) return "image/gif";
+    if (str_ncmp_ci(dot, ".svg", 4) == 0) return "image/svg+xml";
+    if (str_ncmp_ci(dot, ".webp", 5) == 0) return "image/webp";
+    if (str_ncmp_ci(dot, ".ico", 4) == 0) return "image/x-icon";
+    return "application/octet-stream";
+}
+
+static int serve_static_file(sock_t s, const char *req_path) {
+    const char *roots[2] = { "../e_commerce_website-src", "e_commerce_website-src" };
+    char rel[512], full[1024], header[512];
+    long size;
+    size_t sent;
+    FILE *fp = NULL;
+    char *buf;
+    int i;
+    const char *mime;
+
+    if (strstr(req_path, "..") || strchr(req_path, '\\')) return 0;
+    if (strcmp(req_path, "/") == 0) {
+        snprintf(rel, sizeof rel, "/index.html");
+    } else {
+        snprintf(rel, sizeof rel, "%s", req_path);
+    }
+
+    for (i = 0; i < 2 && !fp; i++) {
+        snprintf(full, sizeof full, "%s%s", roots[i], rel);
+        fp = fopen(full, "rb");
+    }
+    if (!fp) return 0;
+
+    fseek(fp, 0, SEEK_END);
+    size = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (size < 0 || size > 64 * 1024 * 1024) {
+        fclose(fp);
+        return 0;
+    }
+    buf = (char *)malloc((size_t)size + 1);
+    if (!buf) {
+        fclose(fp);
+        return 0;
+    }
+    sent = fread(buf, 1, (size_t)size, fp);
+    fclose(fp);
+
+    mime = mime_for_path(rel);
+    snprintf(header, sizeof header,
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: %s\r\n"
+        "Content-Length: %lu\r\n"
+        "Access-Control-Allow-Origin: *\r\n"
+        "Cache-Control: no-cache\r\n"
+        "Connection: close\r\n\r\n",
+        mime, (unsigned long)sent);
+    send_all(s, header, strlen(header));
+    send_all(s, buf, sent);
+    free(buf);
+    return 1;
+}
+
 static void handle_client(sock_t s) {
     Request req;
     if (!read_request(s, &req)) {
@@ -2891,13 +2960,17 @@ static void handle_client(sock_t s) {
         return;
     }
 
+    if (strcmp(req.method, "GET") == 0 && strncmp(req.path, "/api/", 5) != 0) {
+        if (serve_static_file(s, req.path)) return;
+    }
+
     respond_json(s, 404, "Not Found", "{\"error\":\"not found\"}");
 }
 
 /* ------------------------------ main ------------------------------ */
 
 int main(int argc, char **argv) {
-    const char *host = "172.31.18.8";
+    const char *host = "0.0.0.0";
     int port = 8080;
     int i;
     sock_t listen_fd, client_fd;
