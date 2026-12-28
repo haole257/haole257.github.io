@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.movie.mapper.UserFavoriteMapper">
+
+    <!-- 幂等收藏：唯一键冲突时复活记录；create_time 保留首次收藏时间，update_time 刷新为本次收藏时间 -->
+    <insert id="upsertFavorite">
+        INSERT INTO user_favorite (user_id, movie_id, create_time, update_time, deleted)
+        VALUES (#{userId}, #{movieId}, NOW(), NOW(), 0)
+        ON DUPLICATE KEY UPDATE deleted = 0, update_time = NOW()
+    </insert>
+
+    <update id="cancelFavorite">
+        UPDATE user_favorite
+        SET deleted = 1, update_time = NOW()
+        WHERE user_id = #{userId}
+          AND movie_id = #{movieId}
+          AND deleted = 0
+    </update>
+
+    <select id="countActive" resultType="int">
+        SELECT COUNT(1)
+        FROM user_favorite
+        WHERE user_id = #{userId}
+          AND movie_id = #{movieId}
+          AND deleted = 0
+    </select>
+
+    <select id="selectFavoritePage" resultType="com.movie.vo.FavoriteVO">
+        SELECT
+            f.movie_id       AS movieId,
+            m.name           AS movieName,
+            m.poster_url     AS posterUrl,
+            m.score          AS score,
+            m.status         AS status,
+            m.release_date   AS releaseDate,
+            m.duration       AS duration,
+            m.category_id    AS categoryId,
+            m.hot            AS hot,
+            f.create_time    AS createTime,
+            f.update_time    AS markTime
+        FROM user_favorite f
+        INNER JOIN movie m ON m.id = f.movie_id AND m.deleted = 0
+        WHERE f.user_id = #{userId}
+          AND f.deleted = 0
+        ORDER BY f.update_time DESC, f.id DESC
+    </select>
+
+</mapper>

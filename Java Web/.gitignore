@@ -1,0 +1,21 @@
+# Java / Maven
+movie-ticket-backend/target/
+*.class
+
+# Frontend
+movie-ticket-frontend/node_modules/
+movie-ticket-frontend/dist/
+movie-ticket-frontend/.env.local
+
+# Uploaded files
+movie-ticket-backend/uploads/
+uploads/
+
+# Alipay sandbox RSA2 keys - NEVER commit private keys
+deploy/alipay-keys/*.pem
+deploy/alipay-keys/*.txt
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+*.log

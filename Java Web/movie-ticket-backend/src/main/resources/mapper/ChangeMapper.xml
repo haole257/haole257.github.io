@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.movie.mapper.ChangeMapper">
+
+    <sql id="changeColumns">
+        c.id, c.change_no AS changeNo, c.order_no AS orderNo, c.user_id AS userId,
+        c.old_schedule_id AS oldScheduleId, c.new_schedule_id AS newScheduleId,
+        c.old_seat_ids AS oldSeatIds, c.new_seat_ids AS newSeatIds,
+        c.old_amount AS oldAmount, c.new_amount AS newAmount, c.diff_amount AS diffAmount,
+        c.change_type AS changeType, c.pay_status AS payStatus,
+        c.change_count AS changeCount, c.status, c.operator_id AS operatorId,
+        c.remark, c.create_time AS createTime,
+        m.name AS movieTitle, cin.name AS cinemaName,
+        os.start_time AS oldStartTime, ns.start_time AS newStartTime,
+        u.username, u.nickname
+    </sql>
+
+    <sql id="changeWhere">
+        FROM schedule_change c
+        LEFT JOIN schedule os ON os.id = c.old_schedule_id
+        LEFT JOIN schedule ns ON ns.id = c.new_schedule_id
+        LEFT JOIN movie m ON m.id = ns.movie_id
+        LEFT JOIN cinema cin ON cin.id = ns.cinema_id
+        LEFT JOIN sys_user u ON u.id = c.user_id
+        WHERE c.deleted = 0
+        <if test="keyword != null and keyword != ''">
+            AND (c.order_no LIKE CONCAT('%', #{keyword}, '%')
+                 OR c.change_no LIKE CONCAT('%', #{keyword}, '%')
+                 OR u.username LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        <if test="userId != null">
+            AND c.user_id = #{userId}
+        </if>
+        <if test="payStatus != null">
+            AND c.pay_status = #{payStatus}
+        </if>
+    </sql>
+
+    <select id="pageChanges" resultType="com.movie.vo.ChangeVO">
+        SELECT <include refid="changeColumns"/>
+        <include refid="changeWhere"/>
+        ORDER BY c.create_time DESC, c.id DESC
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countChanges" resultType="java.lang.Long">
+        SELECT COUNT(1)
+        <include refid="changeWhere"/>
+    </select>
+
+    <select id="selectChangeById" resultType="com.movie.vo.ChangeVO">
+        SELECT <include refid="changeColumns"/>
+        FROM schedule_change c
+        LEFT JOIN schedule os ON os.id = c.old_schedule_id
+        LEFT JOIN schedule ns ON ns.id = c.new_schedule_id
+        LEFT JOIN movie m ON m.id = ns.movie_id
+        LEFT JOIN cinema cin ON cin.id = ns.cinema_id
+        LEFT JOIN sys_user u ON u.id = c.user_id
+        WHERE c.deleted = 0 AND c.id = #{id}
+    </select>
+
+    <insert id="insertChange" parameterType="com.movie.entity.ScheduleChange" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO schedule_change (change_no, order_no, user_id, old_schedule_id, new_schedule_id,
+                                     old_seat_ids, new_seat_ids, old_amount, new_amount, diff_amount,
+                                     change_type, pay_status, change_count, status, operator_id, remark)
+        VALUES (#{changeNo}, #{orderNo}, #{userId}, #{oldScheduleId}, #{newScheduleId},
+                #{oldSeatIds}, #{newSeatIds}, #{oldAmount}, #{newAmount}, #{diffAmount},
+                #{changeType}, #{payStatus}, #{changeCount}, #{status}, #{operatorId}, #{remark})
+    </insert>
+
+    <update id="releaseSeats">
+        UPDATE schedule_seat
+        SET status = 0,
+            order_id = NULL,
+            lock_user_id = NULL,
+            lock_expire_time = NULL,
+            version = version + 1
+        WHERE order_id = #{orderId}
+          AND schedule_id = #{scheduleId}
+          AND deleted = 0
+          AND status IN (1, 2)
+    </update>
+
+    <update id="occupySeat">
+        UPDATE schedule_seat
+        SET status = 2,
+            order_id = #{orderId},
+            lock_user_id = NULL,
+            lock_expire_time = NULL,
+            version = version + 1
+        WHERE id = #{id}
+          AND schedule_id = #{scheduleId}
+          AND status = 0
+          AND deleted = 0
+    </update>
+
+    <select id="selectAvailableSeats" resultType="java.util.Map">
+        SELECT ss.id AS scheduleSeatId,
+               ss.seat_id AS seatId,
+               ss.seat_code AS seatCode,
+               s.row_no AS rowNo,
+               s.column_no AS columnNo
+        FROM schedule_seat ss
+        INNER JOIN seat s ON s.id = ss.seat_id AND s.deleted = 0
+        WHERE ss.schedule_id = #{scheduleId}
+          AND ss.deleted = 0
+          AND ss.status = 0
+          AND ss.lock_user_id IS NULL
+          AND ss.order_id IS NULL
+        <if test="seatIds != null and seatIds.size() > 0">
+            AND ss.seat_id IN
+            <foreach collection="seatIds" item="sid" open="(" separator="," close=")">#{sid}</foreach>
+        </if>
+        ORDER BY s.row_no, s.column_no
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectChangeableSchedules" resultType="java.util.Map">
+        SELECT ns.id, ns.movie_id AS movieId, ns.cinema_id AS cinemaId,
+               ns.start_time AS startTime, ns.end_time AS endTime, ns.price,
+               ns.schedule_type AS scheduleType, ns.language_version AS languageVersion,
+               c.name AS cinemaName, h.name AS hallName,
+               (SELECT COUNT(1) FROM schedule_seat ss
+                 WHERE ss.schedule_id = ns.id AND ss.deleted = 0 AND ss.status = 0
+                   AND ss.lock_user_id IS NULL AND ss.order_id IS NULL) AS availableSeats
+        FROM schedule ns
+        INNER JOIN cinema c ON c.id = ns.cinema_id AND c.deleted = 0
+        INNER JOIN hall h ON h.id = ns.hall_id AND h.deleted = 0
+        WHERE ns.deleted = 0
+          AND ns.status = 1
+          AND ns.movie_id = #{movieId}
+          AND ns.id &lt;&gt; #{oldScheduleId}
+          AND ns.start_time &gt; NOW()
+        HAVING availableSeats &gt;= #{seatCount}
+        ORDER BY ns.start_time ASC
+    </select>
+
+    <update id="updateOrderSchedule">
+        UPDATE orders SET schedule_id = #{newScheduleId}, total_amount = #{totalAmount}
+        WHERE id = #{orderId} AND deleted = 0
+    </update>
+
+    <update id="updateOrderItem">
+        UPDATE order_item
+        SET schedule_id = #{scheduleId}, seat_id = #{seatId}, seat_code = #{seatCode}
+        WHERE id = #{id} AND deleted = 0
+    </update>
+
+    <update id="updateTicket">
+        UPDATE ticket
+        SET schedule_id = #{scheduleId}, seat_id = #{seatId}, seat_code = #{seatCode}
+        WHERE order_item_id = #{orderItemId} AND deleted = 0
+    </update>
+
+    <update id="settleOrderAmount">
+        UPDATE orders
+        SET pay_amount = GREATEST(pay_amount + #{payDelta}, 0),
+            refund_amount = refund_amount + #{refundDelta}
+        WHERE id = #{orderId} AND deleted = 0
+    </update>
+
+    <update id="updateChangePayStatus">
+        UPDATE schedule_change
+        SET pay_status = #{payStatus}, operator_id = #{operatorId}, remark = #{remark}
+        WHERE id = #{id} AND deleted = 0
+    </update>
+
+</mapper>

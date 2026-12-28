@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.movie.mapper.MovieMapper">
+
+    <!-- 管理端电影列表公共列：关联分类并统计引用数据 -->
+    <sql id="adminMovieColumns">
+        m.id,
+        m.name,
+        m.original_name       AS originalName,
+        m.category_id         AS categoryId,
+        mc.name               AS categoryName,
+        m.director,
+        m.actors,
+        m.duration,
+        m.language,
+        m.region,
+        m.release_date        AS releaseDate,
+        m.poster_url          AS posterUrl,
+        m.description,
+        m.score,
+        m.status,
+        m.hot,
+        m.create_time         AS createTime,
+        m.update_time         AS updateTime,
+        (SELECT COUNT(1) FROM schedule s
+          WHERE s.movie_id = m.id AND s.deleted = 0) AS scheduleCount,
+        (SELECT COUNT(1) FROM user_favorite f
+          WHERE f.movie_id = m.id AND f.deleted = 0) AS favoriteCount,
+        (SELECT COUNT(1) FROM user_wish w
+          WHERE w.movie_id = m.id AND w.deleted = 0) AS wishCount,
+        (SELECT COUNT(1) FROM movie_review r
+          WHERE r.movie_id = m.id AND r.deleted = 0) AS reviewCount
+    </sql>
+
+    <sql id="adminMovieFrom">
+        FROM movie m
+        LEFT JOIN movie_category mc ON mc.id = m.category_id AND mc.deleted = 0
+        WHERE m.deleted = 0
+    </sql>
+
+    <!-- 管理端分页电影列表 -->
+    <select id="pageAdminMovies" resultType="com.movie.vo.AdminMovieVO">
+        SELECT
+        <include refid="adminMovieColumns"/>
+        <include refid="adminMovieFrom"/>
+        <if test="name != null and name != ''">
+            AND m.name LIKE CONCAT('%', #{name}, '%')
+        </if>
+        <if test="categoryId != null">
+            AND m.category_id = #{categoryId}
+        </if>
+        <if test="status != null">
+            AND m.status = #{status}
+        </if>
+        <if test="minScore != null">
+            AND m.score &gt;= #{minScore}
+        </if>
+        <if test="releaseStartDate != null">
+            AND m.release_date &gt;= #{releaseStartDate}
+        </if>
+        <if test="releaseEndDate != null">
+            AND m.release_date &lt;= #{releaseEndDate}
+        </if>
+        <choose>
+            <when test="'name'.equals(sortBy)">
+                ORDER BY m.name ${ascending ? 'ASC' : 'DESC'}, m.id DESC
+            </when>
+            <when test="'score'.equals(sortBy)">
+                ORDER BY m.score ${ascending ? 'ASC' : 'DESC'}, m.id DESC
+            </when>
+            <when test="'releaseDate'.equals(sortBy)">
+                ORDER BY m.release_date ${ascending ? 'ASC' : 'DESC'}, m.id DESC
+            </when>
+            <when test="'createTime'.equals(sortBy)">
+                ORDER BY m.create_time ${ascending ? 'ASC' : 'DESC'}, m.id DESC
+            </when>
+            <otherwise>
+                ORDER BY m.hot DESC, m.score DESC, m.id DESC
+            </otherwise>
+        </choose>
+    </select>
+
+    <!-- 管理端电影详情 -->
+    <select id="selectAdminMovieById" resultType="com.movie.vo.AdminMovieVO">
+        SELECT
+        <include refid="adminMovieColumns"/>
+        <include refid="adminMovieFrom"/>
+          AND m.id = #{movieId}
+    </select>
+
+    <!-- 关联统计（删除保护） -->
+    <select id="countSchedules" resultType="java.lang.Long">
+        SELECT COUNT(1) FROM schedule WHERE movie_id = #{movieId} AND deleted = 0
+    </select>
+
+    <select id="countFavorites" resultType="java.lang.Long">
+        SELECT COUNT(1) FROM user_favorite WHERE movie_id = #{movieId} AND deleted = 0
+    </select>
+
+    <select id="countWishes" resultType="java.lang.Long">
+        SELECT COUNT(1) FROM user_wish WHERE movie_id = #{movieId} AND deleted = 0
+    </select>
+
+    <select id="countReviews" resultType="java.lang.Long">
+        SELECT COUNT(1) FROM movie_review WHERE movie_id = #{movieId} AND deleted = 0
+    </select>
+
+    <select id="countMoviesByCategory" resultType="java.lang.Long">
+        SELECT COUNT(1) FROM movie WHERE category_id = #{categoryId} AND deleted = 0
+    </select>
+
+</mapper>

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.movie.mapper.UserWishMapper">
+
+    <insert id="upsertWish">
+        INSERT INTO user_wish (user_id, movie_id, create_time, update_time, deleted)
+        VALUES (#{userId}, #{movieId}, NOW(), NOW(), 0)
+        ON DUPLICATE KEY UPDATE deleted = 0, update_time = NOW()
+    </insert>
+
+    <update id="cancelWish">
+        UPDATE user_wish
+        SET deleted = 1, update_time = NOW()
+        WHERE user_id = #{userId}
+          AND movie_id = #{movieId}
+          AND deleted = 0
+    </update>
+
+    <select id="countActive" resultType="int">
+        SELECT COUNT(1)
+        FROM user_wish
+        WHERE user_id = #{userId}
+          AND movie_id = #{movieId}
+          AND deleted = 0
+    </select>
+
+    <select id="selectWishPage" resultType="com.movie.vo.FavoriteVO">
+        SELECT
+            w.movie_id       AS movieId,
+            m.name           AS movieName,
+            m.poster_url     AS posterUrl,
+            m.score          AS score,
+            m.status         AS status,
+            m.release_date   AS releaseDate,
+            m.duration       AS duration,
+            m.category_id    AS categoryId,
+            m.hot            AS hot,
+            w.create_time    AS createTime,
+            w.update_time    AS markTime
+        FROM user_wish w
+        INNER JOIN movie m ON m.id = w.movie_id AND m.deleted = 0
+        WHERE w.user_id = #{userId}
+          AND w.deleted = 0
+        ORDER BY w.update_time DESC, w.id DESC
+    </select>
+
+</mapper>

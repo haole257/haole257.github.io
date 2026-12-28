@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.movie.mapper.ScheduleSeatMapper">
+
+    <select id="selectSeatVOs" resultType="com.movie.vo.SeatVO">
+        SELECT
+            s.id               AS seatId,
+            ss.seat_code       AS seatCode,
+            s.row_no           AS rowNo,
+            s.column_no        AS columnNo,
+            s.seat_type        AS seatType,
+            ss.status          AS status,
+            ss.lock_expire_time AS lockExpireTime
+        FROM schedule_seat ss
+        INNER JOIN seat s ON s.id = ss.seat_id AND s.deleted = 0
+        WHERE ss.schedule_id = #{scheduleId}
+          AND ss.deleted = 0
+        ORDER BY s.row_no ASC, s.column_no ASC
+    </select>
+
+    <update id="releaseExpiredLocks">
+        UPDATE schedule_seat
+        SET status = 0, lock_user_id = NULL, lock_expire_time = NULL, order_id = NULL,
+            version = version + 1, update_time = NOW()
+        WHERE status = 1
+          AND deleted = 0
+          AND order_id IS NULL
+          AND lock_expire_time IS NOT NULL
+          AND lock_expire_time &lt; NOW()
+    </update>
+
+    <update id="releaseExpiredLocksForSchedule">
+        UPDATE schedule_seat
+        SET status = 0, lock_user_id = NULL, lock_expire_time = NULL, order_id = NULL,
+            version = version + 1, update_time = NOW()
+        WHERE schedule_id = #{scheduleId}
+          AND status = 1
+          AND deleted = 0
+          AND order_id IS NULL
+          AND lock_expire_time IS NOT NULL
+          AND lock_expire_time &lt; NOW()
+    </update>
+
+    <update id="releaseOrderLocks">
+        UPDATE schedule_seat
+        SET status = 0, lock_user_id = NULL, lock_expire_time = NULL, order_id = NULL,
+            version = version + 1, update_time = NOW()
+        WHERE order_id = #{orderId}
+          AND status = 1
+          AND deleted = 0
+    </update>
+
+    <update id="markSoldByOrder">
+        UPDATE schedule_seat
+        SET status = 2, lock_user_id = #{userId}, lock_expire_time = NULL,
+            version = version + 1, update_time = NOW()
+        WHERE order_id = #{orderId}
+          AND status = 1
+          AND deleted = 0
+    </update>
+
+    <update id="markRefundedByOrder">
+        UPDATE schedule_seat
+        SET status = 3, lock_user_id = NULL, lock_expire_time = NULL, order_id = NULL,
+            version = version + 1, update_time = NOW()
+        WHERE order_id = #{orderId}
+          AND deleted = 0
+    </update>
+
+    <!-- 乐观锁 CAS：仅当状态与版本号完全匹配时更新，防止并发超卖 -->
+    <update id="casUpdate">
+        UPDATE schedule_seat
+        SET status = #{toStatus},
+            lock_user_id = #{userId},
+            lock_expire_time = #{expireTime},
+            order_id = #{orderId},
+            version = version + 1,
+            update_time = NOW()
+        WHERE schedule_id = #{scheduleId}
+          AND seat_id = #{seatId}
+          AND status = #{fromStatus}
+          AND version = #{version}
+          AND deleted = 0
+    </update>
+
+    <!-- 新建场次 / 切换影厅后初始化座位矩阵，继承座位的维修状态 -->
+    <insert id="initSeatsForSchedule">
+        INSERT INTO schedule_seat (schedule_id, hall_id, seat_id, seat_code, status)
+        SELECT #{scheduleId}, s.hall_id, s.id, s.seat_code, s.status
+        FROM seat s
+        WHERE s.hall_id = #{hallId}
+          AND s.deleted = 0
+    </insert>
+
+    <!-- 仅在无订单、无锁/售/退座位时物理删除，避免 uk_schedule_seat 阻碍同场次重建 -->
+    <delete id="deleteByScheduleId">
+        DELETE FROM schedule_seat
+        WHERE schedule_id = #{scheduleId}
+    </delete>
+
+</mapper>

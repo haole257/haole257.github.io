@@ -1,0 +1,261 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.movie.mapper.SystemOpsMapper">
+
+    <!-- ==================== 操作日志 ==================== -->
+    <sql id="logWhere">
+        FROM operation_log l
+        WHERE 1 = 1
+        <if test="keyword != null and keyword != ''">
+            AND (l.username LIKE CONCAT('%', #{keyword}, '%')
+                 OR l.operation LIKE CONCAT('%', #{keyword}, '%')
+                 OR l.request_url LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        <if test="module != null and module != ''">
+            AND l.module = #{module}
+        </if>
+        <if test="status != null">
+            AND l.status = #{status}
+        </if>
+        <if test="startTime != null">
+            AND l.create_time &gt;= #{startTime}
+        </if>
+        <if test="endTime != null">
+            AND l.create_time &lt;= #{endTime}
+        </if>
+    </sql>
+
+    <select id="pageLogs" resultType="com.movie.entity.OperationLog">
+        SELECT l.id, l.user_id AS userId, l.username, l.module, l.operation, l.method,
+               l.request_url AS requestUrl, l.request_params AS requestParams,
+               l.response_result AS responseResult, l.ip, l.status,
+               l.error_msg AS errorMsg, l.cost_time AS costTime,
+               l.create_time AS createTime, l.update_time AS updateTime
+        <include refid="logWhere"/>
+        ORDER BY l.create_time DESC, l.id DESC
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countLogs" resultType="java.lang.Long">
+        SELECT COUNT(1) <include refid="logWhere"/>
+    </select>
+
+    <select id="selectLogModules" resultType="java.lang.String">
+        SELECT DISTINCT module FROM operation_log WHERE module IS NOT NULL AND module &lt;&gt; '' ORDER BY module
+    </select>
+
+    <select id="logStats" resultType="java.util.Map">
+        SELECT COUNT(1) AS total,
+               COALESCE(SUM(status = 1), 0) AS success,
+               COALESCE(SUM(status = 0), 0) AS failed,
+               COALESCE(SUM(DATE(create_time) = CURDATE()), 0) AS today,
+               COALESCE(ROUND(AVG(cost_time), 1), 0) AS avgCost
+        FROM operation_log
+    </select>
+
+    <select id="selectLogById" resultType="com.movie.entity.OperationLog">
+        SELECT l.id, l.user_id AS userId, l.username, l.module, l.operation, l.method,
+               l.request_url AS requestUrl, l.request_params AS requestParams,
+               l.response_result AS responseResult, l.ip, l.status,
+               l.error_msg AS errorMsg, l.cost_time AS costTime,
+               l.create_time AS createTime, l.update_time AS updateTime
+        FROM operation_log l WHERE l.id = #{id}
+    </select>
+
+    <!-- ==================== 统计与导出 ==================== -->
+    <select id="overviewStats" resultType="java.util.Map">
+        SELECT
+            (SELECT COUNT(1) FROM orders o WHERE o.deleted = 0 AND o.order_status IN (2, 5)
+                <if test="startDate != null and startDate != ''"> AND DATE(o.pay_time) &gt;= #{startDate} </if>
+                <if test="endDate != null and endDate != ''"> AND DATE(o.pay_time) &lt;= #{endDate} </if>
+            ) AS paidOrders,
+            (SELECT COALESCE(SUM(GREATEST(o.pay_amount - o.refund_amount, 0)), 0) FROM orders o
+              WHERE o.deleted = 0 AND o.order_status IN (2, 5)
+                <if test="startDate != null and startDate != ''"> AND DATE(o.pay_time) &gt;= #{startDate} </if>
+                <if test="endDate != null and endDate != ''"> AND DATE(o.pay_time) &lt;= #{endDate} </if>
+            ) AS boxOffice,
+            (SELECT COUNT(1) FROM refund_record rr WHERE rr.deleted = 0 AND rr.refund_status = 1
+                <if test="startDate != null and startDate != ''"> AND DATE(rr.audit_time) &gt;= #{startDate} </if>
+                <if test="endDate != null and endDate != ''"> AND DATE(rr.audit_time) &lt;= #{endDate} </if>
+            ) AS refundCount,
+            (SELECT COALESCE(SUM(rr.amount), 0) FROM refund_record rr WHERE rr.deleted = 0 AND rr.refund_status = 1
+                <if test="startDate != null and startDate != ''"> AND DATE(rr.audit_time) &gt;= #{startDate} </if>
+                <if test="endDate != null and endDate != ''"> AND DATE(rr.audit_time) &lt;= #{endDate} </if>
+            ) AS refundAmount,
+            (SELECT COUNT(1) FROM sys_user u WHERE u.deleted = 0
+                <if test="startDate != null and startDate != ''"> AND DATE(u.create_time) &gt;= #{startDate} </if>
+                <if test="endDate != null and endDate != ''"> AND DATE(u.create_time) &lt;= #{endDate} </if>
+            ) AS newUsers,
+            (SELECT COUNT(1) FROM ticket t WHERE t.deleted = 0 AND t.ticket_status = 1) AS validTickets,
+            (SELECT COUNT(1) FROM schedule sc WHERE sc.deleted = 0) AS scheduleCount,
+            (SELECT COALESCE(SUM(CASE WHEN ss.status = 2 THEN 1 ELSE 0 END), 0)
+               FROM schedule_seat ss WHERE ss.deleted = 0) AS soldSeats,
+            (SELECT COALESCE(SUM(h.row_count * h.column_count), 0)
+               FROM schedule sc INNER JOIN hall h ON h.id = sc.hall_id AND h.deleted = 0
+              WHERE sc.deleted = 0) AS totalCapacity,
+            (SELECT COUNT(1) FROM movie mv WHERE mv.deleted = 0) AS movieCount
+    </select>
+
+    <select id="dailyTrend" resultType="java.util.Map">
+        SELECT DATE(o.pay_time) AS day,
+               COUNT(1) AS orders,
+               COALESCE(SUM(GREATEST(o.pay_amount - o.refund_amount, 0)), 0) AS amount
+        FROM orders o
+        WHERE o.deleted = 0 AND o.order_status IN (2, 5) AND o.pay_time IS NOT NULL
+        <if test="startDate != null and startDate != ''"> AND DATE(o.pay_time) &gt;= #{startDate} </if>
+        <if test="endDate != null and endDate != ''"> AND DATE(o.pay_time) &lt;= #{endDate} </if>
+        GROUP BY DATE(o.pay_time)
+        ORDER BY day ASC
+    </select>
+
+    <select id="topMovies" resultType="java.util.Map">
+        SELECT m.id AS movieId, m.name AS movieTitle, m.score,
+               COUNT(DISTINCT o.id) AS orders,
+               COALESCE(SUM(GREATEST(o.pay_amount - o.refund_amount, 0)), 0) AS amount,
+               (SELECT COUNT(1) FROM ticket t WHERE t.deleted = 0 AND t.ticket_status = 1
+                 AND t.schedule_id IN (SELECT sc.id FROM schedule sc WHERE sc.movie_id = m.id)) AS tickets
+        FROM movie m
+        LEFT JOIN schedule sc ON sc.movie_id = m.id AND sc.deleted = 0
+        LEFT JOIN orders o ON o.schedule_id = sc.id AND o.deleted = 0 AND o.order_status IN (2, 5)
+            <if test="startDate != null and startDate != ''"> AND DATE(o.pay_time) &gt;= #{startDate} </if>
+            <if test="endDate != null and endDate != ''"> AND DATE(o.pay_time) &lt;= #{endDate} </if>
+        WHERE m.deleted = 0
+        GROUP BY m.id, m.name, m.score
+        ORDER BY amount DESC, orders DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="topCinemas" resultType="java.util.Map">
+        SELECT c.id AS cinemaId, c.name AS cinemaName,
+               COUNT(DISTINCT o.id) AS orders,
+               COALESCE(SUM(GREATEST(o.pay_amount - o.refund_amount, 0)), 0) AS amount,
+               (SELECT COUNT(1) FROM hall h WHERE h.cinema_id = c.id AND h.deleted = 0) AS hallCount
+        FROM cinema c
+        LEFT JOIN schedule sc ON sc.cinema_id = c.id AND sc.deleted = 0
+        LEFT JOIN orders o ON o.schedule_id = sc.id AND o.deleted = 0 AND o.order_status IN (2, 5)
+            <if test="startDate != null and startDate != ''"> AND DATE(o.pay_time) &gt;= #{startDate} </if>
+            <if test="endDate != null and endDate != ''"> AND DATE(o.pay_time) &lt;= #{endDate} </if>
+        WHERE c.deleted = 0
+        GROUP BY c.id, c.name
+        ORDER BY amount DESC, orders DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="exportRows" resultType="java.util.Map">
+        <choose>
+            <when test="'orders'.equals(type)">
+                SELECT o.order_no AS `订单号`, u.username AS `用户`, m.name AS `电影`,
+                       c.name AS `影院`, sc.start_time AS `开场时间`,
+                       o.total_amount AS `订单金额`, o.pay_amount AS `实付金额`,
+                       o.refund_amount AS `退款金额`, o.order_status AS `订单状态`,
+                       o.create_time AS `下单时间`
+                FROM orders o
+                LEFT JOIN sys_user u ON u.id = o.user_id
+                LEFT JOIN schedule sc ON sc.id = o.schedule_id
+                LEFT JOIN movie m ON m.id = sc.movie_id
+                LEFT JOIN cinema c ON c.id = sc.cinema_id
+                WHERE o.deleted = 0
+                <if test="startDate != null and startDate != ''"> AND DATE(o.create_time) &gt;= #{startDate} </if>
+                <if test="endDate != null and endDate != ''"> AND DATE(o.create_time) &lt;= #{endDate} </if>
+                ORDER BY o.create_time DESC
+            </when>
+            <when test="'movies'.equals(type)">
+                SELECT m.name AS `电影名称`, m.score AS `评分`, m.score_count AS `评分人数`,
+                       (SELECT COUNT(1) FROM schedule sc WHERE sc.movie_id = m.id AND sc.deleted = 0) AS `排片数`,
+                       (SELECT COALESCE(SUM(GREATEST(o.pay_amount - o.refund_amount, 0)), 0)
+                          FROM schedule sc JOIN orders o ON o.schedule_id = sc.id AND o.deleted = 0 AND o.order_status IN (2,5)
+                         WHERE sc.movie_id = m.id AND sc.deleted = 0) AS `票房`
+                FROM movie m WHERE m.deleted = 0 ORDER BY m.id ASC
+            </when>
+            <otherwise>
+                SELECT c.name AS `影院名称`, c.address AS `地址`,
+                       (SELECT COUNT(1) FROM hall h WHERE h.cinema_id = c.id AND h.deleted = 0) AS `影厅数`,
+                       (SELECT COALESCE(SUM(h.row_count * h.column_count), 0)
+                          FROM hall h WHERE h.cinema_id = c.id AND h.deleted = 0) AS `座位数`,
+                       (SELECT COUNT(1) FROM schedule sc WHERE sc.cinema_id = c.id AND sc.deleted = 0) AS `排片数`,
+                       (SELECT COALESCE(SUM(GREATEST(o.pay_amount - o.refund_amount, 0)), 0)
+                          FROM schedule sc JOIN orders o ON o.schedule_id = sc.id AND o.deleted = 0 AND o.order_status IN (2,5)
+                         WHERE sc.cinema_id = c.id AND sc.deleted = 0) AS `票房`
+                FROM cinema c WHERE c.deleted = 0 ORDER BY c.id ASC
+            </otherwise>
+        </choose>
+    </select>
+
+    <!-- ==================== 角色、权限与配置 ==================== -->
+    <select id="selectRoles" resultType="com.movie.vo.RoleVO">
+        SELECT r.id, r.code, r.name, r.description, r.status,
+               r.create_time AS createTime, r.update_time AS updateTime,
+               (SELECT COUNT(1) FROM sys_user_role ur WHERE ur.role_id = r.id) AS userCount,
+               (SELECT COUNT(1) FROM sys_role_permission rp
+                  JOIN sys_permission p ON p.id = rp.permission_id AND p.deleted = 0
+                 WHERE rp.role_id = r.id) AS permissionCount
+        FROM sys_role r
+        WHERE r.deleted = 0
+        ORDER BY r.id ASC
+    </select>
+
+    <select id="selectRoleById" resultType="com.movie.vo.RoleVO">
+        SELECT r.id, r.code, r.name, r.description, r.status,
+               r.create_time AS createTime, r.update_time AS updateTime,
+               (SELECT COUNT(1) FROM sys_user_role ur WHERE ur.role_id = r.id) AS userCount,
+               (SELECT COUNT(1) FROM sys_role_permission rp
+                  JOIN sys_permission p ON p.id = rp.permission_id AND p.deleted = 0
+                 WHERE rp.role_id = r.id) AS permissionCount
+        FROM sys_role r
+        WHERE r.deleted = 0 AND r.id = #{id}
+    </select>
+
+    <select id="selectPermissions" resultType="com.movie.vo.PermissionVO">
+        SELECT p.id, p.parent_id AS parentId, p.code, p.name, p.type, p.path, p.sort, p.status,
+               p.create_time AS createTime, p.update_time AS updateTime,
+               CASE WHEN EXISTS (
+                   SELECT 1 FROM sys_role_permission rp
+                   WHERE rp.role_id = #{roleId} AND rp.permission_id = p.id
+               ) THEN 1 ELSE 0 END AS granted
+        FROM sys_permission p
+        WHERE p.deleted = 0
+        ORDER BY p.parent_id ASC, p.sort ASC, p.id ASC
+    </select>
+
+    <delete id="deleteRolePermissions">
+        DELETE FROM sys_role_permission WHERE role_id = #{roleId}
+    </delete>
+
+    <insert id="insertRolePermission">
+        INSERT IGNORE INTO sys_role_permission (role_id, permission_id) VALUES (#{roleId}, #{permissionId})
+    </insert>
+
+    <update id="updateRoleStatus">
+        UPDATE sys_role SET status = #{status} WHERE id = #{id} AND deleted = 0
+    </update>
+
+    <select id="selectConfigs" resultType="com.movie.entity.SysConfig">
+        SELECT id, config_key AS configKey, config_value AS configValue, config_desc AS configDesc,
+               create_time AS createTime, update_time AS updateTime
+        FROM sys_config WHERE deleted = 0 ORDER BY id ASC
+    </select>
+
+    <select id="selectConfigByKey" resultType="com.movie.entity.SysConfig">
+        SELECT id, config_key AS configKey, config_value AS configValue, config_desc AS configDesc,
+               create_time AS createTime, update_time AS updateTime
+        FROM sys_config WHERE config_key = #{configKey} AND deleted = 0
+    </select>
+
+    <insert id="insertConfig" parameterType="com.movie.entity.SysConfig" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO sys_config (config_key, config_value, config_desc)
+        VALUES (#{configKey}, #{configValue}, #{configDesc})
+    </insert>
+
+    <update id="updateConfig" parameterType="com.movie.entity.SysConfig">
+        UPDATE sys_config
+        SET config_value = #{configValue}, config_desc = #{configDesc}
+        WHERE id = #{id} AND deleted = 0
+    </update>
+
+    <!-- 物理删除以绕开 uk_config_key（不含 deleted），支持同名配置重建 -->
+    <delete id="deleteConfig">
+        DELETE FROM sys_config WHERE id = #{id}
+    </delete>
+
+</mapper>

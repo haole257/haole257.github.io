@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.movie.mapper.SeatMapper">
+
+    <!-- 新增影厅时同事务批量生成座位矩阵（deleted 由数据库默认值 0 填充） -->
+    <insert id="batchInsertSeats">
+        INSERT INTO seat (hall_id, row_no, column_no, seat_code, seat_type, status) VALUES
+        <foreach collection="list" item="s" separator=",">
+            (#{s.hallId}, #{s.rowNo}, #{s.columnNo}, #{s.seatCode}, #{s.seatType}, #{s.status})
+        </foreach>
+    </insert>
+
+    <!-- 座位矩阵只读预览：显式别名避免依赖驼峰映射配置 -->
+    <select id="selectMatrix" resultType="com.movie.entity.Seat">
+        SELECT id,
+               hall_id    AS hallId,
+               row_no     AS rowNo,
+               column_no  AS columnNo,
+               seat_code  AS seatCode,
+               seat_type  AS seatType,
+               status
+        FROM seat
+        WHERE hall_id = #{hallId}
+          AND deleted = 0
+        ORDER BY row_no, column_no
+    </select>
+
+    <select id="countByHall" resultType="java.lang.Long">
+        SELECT COUNT(1) FROM seat WHERE hall_id = #{hallId} AND deleted = 0
+    </select>
+
+    <!-- 物理删除：仅用于零场次引用的影厅删除，彻底清理避免 uk_hall_row_column 阻碍重建 -->
+    <delete id="physicalDeleteByHall">
+        DELETE FROM seat WHERE hall_id = #{hallId}
+    </delete>
+
+    <!-- A3：座位模板状态与类型分布聚合统计 -->
+    <select id="selectSeatStats" resultType="com.movie.vo.SeatStatsVO">
+        SELECT COUNT(1) AS total,
+               COALESCE(SUM(CASE WHEN status = 0 THEN 1 ELSE 0 END), 0)    AS available,
+               COALESCE(SUM(CASE WHEN status = 4 THEN 1 ELSE 0 END), 0)    AS repair,
+               COALESCE(SUM(CASE WHEN seat_type = 0 THEN 1 ELSE 0 END), 0) AS normal,
+               COALESCE(SUM(CASE WHEN seat_type = 1 THEN 1 ELSE 0 END), 0) AS couple,
+               COALESCE(SUM(CASE WHEN seat_type = 2 THEN 1 ELSE 0 END), 0) AS vip
+        FROM seat
+        WHERE hall_id = #{hallId}
+          AND deleted = 0
+    </select>
+
+    <select id="countRepairByHall" resultType="java.lang.Long">
+        SELECT COUNT(1) FROM seat WHERE hall_id = #{hallId} AND status = 4 AND deleted = 0
+    </select>
+
+    <select id="countScheduleSeatRefs" resultType="java.lang.Long">
+        SELECT COUNT(1) FROM schedule_seat WHERE hall_id = #{hallId} AND deleted = 0
+    </select>
+
+    <select id="countOrderItemRefs" resultType="java.lang.Long">
+        SELECT COUNT(1)
+        FROM order_item oi
+        INNER JOIN seat s ON s.id = oi.seat_id
+        WHERE s.hall_id = #{hallId}
+          AND oi.deleted = 0
+    </select>
+
+    <update id="updateStatusByIds">
+        UPDATE seat
+        SET status = #{status}
+        WHERE deleted = 0
+          AND status IN (0, 4)
+        <if test="ids != null and ids.size() > 0">
+            AND id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+        </if>
+    </update>
+
+    <update id="updateTypeByIds">
+        UPDATE seat
+        SET seat_type = #{seatType}
+        WHERE deleted = 0
+        <if test="ids != null and ids.size() > 0">
+            AND id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+        </if>
+    </update>
+
+    <!-- 受保护同步：仅触碰未开场、售票中、未锁座、无订单的空闲场次座位 -->
+    <update id="syncScheduleSeatStatus">
+        UPDATE schedule_seat ss
+        INNER JOIN schedule sc
+                ON sc.id = ss.schedule_id
+               AND sc.deleted = 0
+               AND sc.status = 1
+               AND sc.start_time &gt; NOW()
+        SET ss.status = #{status},
+            ss.version = ss.version + 1
+        WHERE ss.hall_id = #{hallId}
+          AND ss.deleted = 0
+          AND ss.status IN (0, 4)
+          AND ss.lock_user_id IS NULL
+          AND ss.order_id IS NULL
+        <if test="seatIds != null and seatIds.size() > 0">
+            AND ss.seat_id IN
+            <foreach collection="seatIds" item="seatId" open="(" separator="," close=")">
+                #{seatId}
+            </foreach>
+        </if>
+    </update>
+
+    <select id="countAffectedSchedules" resultType="java.lang.Long">
+        SELECT COUNT(DISTINCT ss.schedule_id)
+        FROM schedule_seat ss
+        INNER JOIN schedule sc
+                ON sc.id = ss.schedule_id
+               AND sc.deleted = 0
+               AND sc.status = 1
+               AND sc.start_time &gt; NOW()
+        WHERE ss.hall_id = #{hallId}
+          AND ss.deleted = 0
+          AND ss.status IN (0, 4)
+          AND ss.lock_user_id IS NULL
+          AND ss.order_id IS NULL
+        <if test="seatIds != null and seatIds.size() > 0">
+            AND ss.seat_id IN
+            <foreach collection="seatIds" item="seatId" open="(" separator="," close=")">
+                #{seatId}
+            </foreach>
+        </if>
+    </select>
+
+    <select id="countSyncableSeats" resultType="java.lang.Long">
+        SELECT COUNT(1)
+        FROM schedule_seat ss
+        INNER JOIN schedule sc
+                ON sc.id = ss.schedule_id
+               AND sc.deleted = 0
+               AND sc.status = 1
+               AND sc.start_time &gt; NOW()
+        WHERE ss.hall_id = #{hallId}
+          AND ss.deleted = 0
+          AND ss.status IN (0, 4)
+          AND ss.lock_user_id IS NULL
+          AND ss.order_id IS NULL
+        <if test="seatIds != null and seatIds.size() > 0">
+            AND ss.seat_id IN
+            <foreach collection="seatIds" item="seatId" open="(" separator="," close=")">
+                #{seatId}
+            </foreach>
+        </if>
+    </select>
+
+</mapper>

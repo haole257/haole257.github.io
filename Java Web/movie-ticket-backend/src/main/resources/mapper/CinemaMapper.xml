@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.movie.mapper.CinemaMapper">
+
+    <!-- 管理端影院列表公共列：关联统计供删除保护与列表展示 -->
+    <sql id="adminCinemaColumns">
+        c.id,
+        c.name,
+        c.address,
+        c.phone,
+        c.longitude,
+        c.latitude,
+        c.status,
+        c.create_time      AS createTime,
+        c.update_time      AS updateTime,
+        (SELECT COUNT(1) FROM hall h
+          WHERE h.cinema_id = c.id AND h.deleted = 0) AS hallCount,
+        (SELECT COUNT(1) FROM schedule s
+          WHERE s.cinema_id = c.id AND s.deleted = 0) AS scheduleCount
+    </sql>
+
+    <sql id="adminCinemaFrom">
+        FROM cinema c
+        WHERE c.deleted = 0
+    </sql>
+
+    <!-- 管理端分页影院列表：排序字段由 Service 白名单约束 -->
+    <select id="pageAdminCinemas" resultType="com.movie.vo.AdminCinemaVO">
+        SELECT
+        <include refid="adminCinemaColumns"/>
+        <include refid="adminCinemaFrom"/>
+        <if test="name != null and name != ''">
+            AND c.name LIKE CONCAT('%', #{name}, '%')
+        </if>
+        <if test="status != null">
+            AND c.status = #{status}
+        </if>
+        <choose>
+            <when test="'name'.equals(sortBy)">
+                ORDER BY c.name ${ascending ? 'ASC' : 'DESC'}, c.id DESC
+            </when>
+            <when test="'createTime'.equals(sortBy)">
+                ORDER BY c.create_time ${ascending ? 'ASC' : 'DESC'}, c.id DESC
+            </when>
+            <otherwise>
+                ORDER BY c.id ${ascending ? 'ASC' : 'DESC'}
+            </otherwise>
+        </choose>
+    </select>
+
+    <select id="selectAdminCinemaById" resultType="com.movie.vo.AdminCinemaVO">
+        SELECT
+        <include refid="adminCinemaColumns"/>
+        <include refid="adminCinemaFrom"/>
+          AND c.id = #{cinemaId}
+    </select>
+
+    <select id="countHalls" resultType="java.lang.Long">
+        SELECT COUNT(1) FROM hall WHERE cinema_id = #{cinemaId} AND deleted = 0
+    </select>
+
+    <select id="countSchedules" resultType="java.lang.Long">
+        SELECT COUNT(1) FROM schedule WHERE cinema_id = #{cinemaId} AND deleted = 0
+    </select>
+
+</mapper>

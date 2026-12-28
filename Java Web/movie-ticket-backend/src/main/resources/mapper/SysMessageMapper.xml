@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.movie.mapper.SysMessageMapper">
+
+    <sql id="adminColumns">
+        m.id, m.user_id AS userId, u.username, u.nickname, m.title, m.content,
+        m.msg_type AS msgType, m.is_read AS isRead, m.biz_no AS bizNo,
+        m.create_time AS createTime, m.update_time AS updateTime
+    </sql>
+
+    <sql id="adminWhere">
+        FROM sys_message m
+        LEFT JOIN sys_user u ON u.id = m.user_id
+        WHERE m.deleted = 0
+        <if test="keyword != null and keyword != ''">
+            AND (m.title LIKE CONCAT('%', #{keyword}, '%')
+                 OR m.content LIKE CONCAT('%', #{keyword}, '%')
+                 OR m.biz_no LIKE CONCAT('%', #{keyword}, '%')
+                 OR u.username LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        <if test="msgType != null">
+            AND m.msg_type = #{msgType}
+        </if>
+        <if test="isRead != null">
+            AND m.is_read = #{isRead}
+        </if>
+        <if test="userId != null">
+            AND m.user_id = #{userId}
+        </if>
+    </sql>
+
+    <select id="pageAdminMessages" resultType="com.movie.vo.MessageVO">
+        SELECT <include refid="adminColumns"/>
+        <include refid="adminWhere"/>
+        ORDER BY m.create_time DESC, m.id DESC
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countAdminMessages" resultType="java.lang.Long">
+        SELECT COUNT(1)
+        <include refid="adminWhere"/>
+    </select>
+
+    <sql id="userColumns">
+        id, user_id AS userId, title, content, msg_type AS msgType,
+        is_read AS isRead, biz_no AS bizNo, create_time AS createTime
+    </sql>
+
+    <select id="pageUserMessages" resultType="com.movie.entity.SysMessage">
+        SELECT <include refid="userColumns"/>
+        FROM sys_message
+        WHERE deleted = 0 AND user_id = #{userId}
+        <if test="msgType != null">
+            AND msg_type = #{msgType}
+        </if>
+        <if test="isRead != null">
+            AND is_read = #{isRead}
+        </if>
+        ORDER BY create_time DESC, id DESC
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countUserMessages" resultType="java.lang.Long">
+        SELECT COUNT(1) FROM sys_message
+        WHERE deleted = 0 AND user_id = #{userId}
+        <if test="msgType != null">
+            AND msg_type = #{msgType}
+        </if>
+        <if test="isRead != null">
+            AND is_read = #{isRead}
+        </if>
+    </select>
+
+    <select id="countUnread" resultType="java.lang.Long">
+        SELECT COUNT(1) FROM sys_message WHERE deleted = 0 AND user_id = #{userId} AND is_read = 0
+    </select>
+
+    <update id="markReadByIds">
+        UPDATE sys_message SET is_read = 1
+        WHERE deleted = 0 AND user_id = #{userId} AND is_read = 0
+        <if test="ids != null and ids.size() > 0">
+            AND id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </if>
+    </update>
+
+    <update id="markAllRead">
+        UPDATE sys_message SET is_read = 1
+        WHERE deleted = 0 AND user_id = #{userId} AND is_read = 0
+    </update>
+
+</mapper>

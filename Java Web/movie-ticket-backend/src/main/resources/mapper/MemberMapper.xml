@@ -1,0 +1,207 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.movie.mapper.MemberMapper">
+
+    <select id="selectOverview" resultType="com.movie.vo.MemberOverviewVO">
+        SELECT
+            (SELECT COUNT(1) FROM member_level WHERE deleted = 0) AS levelCount,
+            (SELECT COUNT(1) FROM sys_user u
+              LEFT JOIN user_point up ON up.user_id = u.id AND up.deleted = 0
+              WHERE u.deleted = 0 AND COALESCE(up.balance, u.points, 0) > 0) AS memberUserCount,
+            (SELECT COALESCE(SUM(balance), 0) FROM user_point WHERE deleted = 0) AS totalBalance,
+            (SELECT COALESCE(SUM(total_earned), 0) FROM user_point WHERE deleted = 0) AS totalEarned,
+            (SELECT COALESCE(SUM(total_used), 0) FROM user_point WHERE deleted = 0) AS totalUsed,
+            (SELECT COUNT(1) FROM point_record WHERE deleted = 0) AS pointRecordCount
+    </select>
+
+    <sql id="levelColumns">
+        ml.id, ml.code, ml.name, ml.level_value AS levelValue,
+        ml.min_growth AS minGrowth, ml.min_amount AS minAmount, ml.min_orders AS minOrders,
+        ml.discount_rate AS discountRate, ml.point_rate AS pointRate,
+        ml.refund_fee_waive AS refundFeeWaive, ml.priority_booking AS priorityBooking,
+        ml.benefits, ml.icon_url AS iconUrl, ml.sort, ml.status,
+        ml.create_time AS createTime, ml.update_time AS updateTime,
+        (SELECT COUNT(1) FROM sys_user u WHERE u.member_level_id = ml.id AND u.deleted = 0) AS userCount
+    </sql>
+
+    <select id="selectLevels" resultType="com.movie.vo.MemberLevelVO">
+        SELECT <include refid="levelColumns"/>
+        FROM member_level ml
+        WHERE ml.deleted = 0
+        ORDER BY ml.level_value ASC, ml.sort ASC, ml.id ASC
+    </select>
+
+    <select id="selectLevelById" resultType="com.movie.vo.MemberLevelVO">
+        SELECT <include refid="levelColumns"/>
+        FROM member_level ml
+        WHERE ml.deleted = 0 AND ml.id = #{id}
+    </select>
+
+    <select id="selectLevelByCode" resultType="com.movie.entity.MemberLevel">
+        SELECT id, code, name, level_value AS levelValue, min_growth AS minGrowth,
+               min_amount AS minAmount, min_orders AS minOrders, discount_rate AS discountRate,
+               point_rate AS pointRate, refund_fee_waive AS refundFeeWaive,
+               priority_booking AS priorityBooking, benefits, icon_url AS iconUrl,
+               sort, status, create_time AS createTime, update_time AS updateTime
+        FROM member_level
+        WHERE deleted = 0 AND code = #{code}
+        <if test="excludeId != null">
+            AND id &lt;&gt; #{excludeId}
+        </if>
+    </select>
+
+    <insert id="insertLevel" parameterType="com.movie.entity.MemberLevel" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO member_level (code, name, level_value, min_growth, min_amount, min_orders,
+                                  discount_rate, point_rate, refund_fee_waive, priority_booking,
+                                  benefits, icon_url, sort, status)
+        VALUES (#{code}, #{name}, #{levelValue}, #{minGrowth}, #{minAmount}, #{minOrders},
+                #{discountRate}, #{pointRate}, #{refundFeeWaive}, #{priorityBooking},
+                #{benefits}, #{iconUrl}, #{sort}, #{status})
+    </insert>
+
+    <update id="updateLevel" parameterType="com.movie.entity.MemberLevel">
+        UPDATE member_level
+        SET code = #{code}, name = #{name}, level_value = #{levelValue},
+            min_growth = #{minGrowth}, min_amount = #{minAmount}, min_orders = #{minOrders},
+            discount_rate = #{discountRate}, point_rate = #{pointRate},
+            refund_fee_waive = #{refundFeeWaive}, priority_booking = #{priorityBooking},
+            benefits = #{benefits}, icon_url = #{iconUrl}, sort = #{sort}, status = #{status}
+        WHERE id = #{id} AND deleted = 0
+    </update>
+
+    <sql id="memberUserColumns">
+        u.id AS userId, u.username, u.nickname, u.phone, u.status, u.create_time AS createTime,
+        u.member_level_id AS memberLevelId, ml.name AS levelName, ml.code AS levelCode,
+        ml.discount_rate AS discountRate, u.growth_value AS growthValue,
+        COALESCE(up.balance, 0) AS balance,
+        COALESCE(up.total_earned, 0) AS totalEarned,
+        COALESCE(up.total_used, 0) AS totalUsed,
+        COALESCE(up.total_expired, 0) AS totalExpired,
+        COALESCE(oa.order_count, 0) AS totalOrders,
+        COALESCE(oa.paid_amount, 0) AS totalAmount
+    </sql>
+
+    <sql id="memberUserFrom">
+        FROM sys_user u
+        LEFT JOIN member_level ml ON ml.id = u.member_level_id AND ml.deleted = 0
+        LEFT JOIN user_point up ON up.user_id = u.id AND up.deleted = 0
+        LEFT JOIN (
+            SELECT user_id,
+                   COUNT(1) AS order_count,
+                   SUM(GREATEST(pay_amount - refund_amount, 0)) AS paid_amount
+            FROM orders
+            WHERE deleted = 0 AND order_status IN (2, 5)
+            GROUP BY user_id
+        ) oa ON oa.user_id = u.id
+        WHERE u.deleted = 0
+        <if test="keyword != null and keyword != ''">
+            AND (u.username LIKE CONCAT('%', #{keyword}, '%')
+                 OR u.nickname LIKE CONCAT('%', #{keyword}, '%')
+                 OR u.phone LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        <if test="levelId != null">
+            AND u.member_level_id = #{levelId}
+        </if>
+    </sql>
+
+    <select id="pageMemberUsers" resultType="com.movie.vo.MemberUserVO">
+        SELECT <include refid="memberUserColumns"/>
+        <include refid="memberUserFrom"/>
+        ORDER BY u.id ASC
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countMemberUsers" resultType="java.lang.Long">
+        SELECT COUNT(1)
+        <include refid="memberUserFrom"/>
+    </select>
+
+    <select id="selectMemberUser" resultType="com.movie.vo.MemberUserVO">
+        SELECT <include refid="memberUserColumns"/>
+        FROM sys_user u
+        LEFT JOIN member_level ml ON ml.id = u.member_level_id AND ml.deleted = 0
+        LEFT JOIN user_point up ON up.user_id = u.id AND up.deleted = 0
+        LEFT JOIN (
+            SELECT user_id,
+                   COUNT(1) AS order_count,
+                   SUM(GREATEST(pay_amount - refund_amount, 0)) AS paid_amount
+            FROM orders
+            WHERE deleted = 0 AND order_status IN (2, 5)
+            GROUP BY user_id
+        ) oa ON oa.user_id = u.id
+        WHERE u.deleted = 0 AND u.id = #{userId}
+    </select>
+
+    <select id="selectPointAccount" resultType="com.movie.entity.UserPoint">
+        SELECT id, user_id AS userId, balance, total_earned AS totalEarned,
+               total_used AS totalUsed, total_expired AS totalExpired, version,
+               create_time AS createTime, update_time AS updateTime
+        FROM user_point
+        WHERE user_id = #{userId} AND deleted = 0
+    </select>
+
+    <insert id="insertPointAccount" parameterType="com.movie.entity.UserPoint" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO user_point (user_id, balance, total_earned, total_used, total_expired, version)
+        VALUES (#{userId}, #{balance}, #{totalEarned}, #{totalUsed}, #{totalExpired}, #{version})
+    </insert>
+
+    <!-- 乐观锁 CAS：version 不匹配时不更新任何行，由 Service 重试或抛冲突 -->
+    <update id="adjustPointBalance">
+        UPDATE user_point
+        SET balance = GREATEST(balance + #{delta}, 0),
+            total_earned = total_earned + #{earned},
+            total_used = total_used + #{used},
+            version = version + 1
+        WHERE user_id = #{userId}
+          AND deleted = 0
+          AND version = #{expectedVersion}
+    </update>
+
+    <insert id="insertPointRecord" parameterType="com.movie.entity.PointRecord" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO point_record (user_id, change_type, change_value, balance_after,
+                                  biz_type, biz_no, expire_time, remark)
+        VALUES (#{userId}, #{changeType}, #{changeValue}, #{balanceAfter},
+                #{bizType}, #{bizNo}, #{expireTime}, #{remark})
+    </insert>
+
+    <sql id="pointRecordColumns">
+        id, user_id AS userId, change_type AS changeType, change_value AS changeValue,
+        balance_after AS balanceAfter, biz_type AS bizType, biz_no AS bizNo,
+        expire_time AS expireTime, remark, create_time AS createTime, update_time AS updateTime
+    </sql>
+
+    <select id="selectPointRecords" resultType="com.movie.entity.PointRecord">
+        SELECT <include refid="pointRecordColumns"/>
+        FROM point_record
+        WHERE deleted = 0
+        <if test="userId != null">
+            AND user_id = #{userId}
+        </if>
+        <if test="changeType != null">
+            AND change_type = #{changeType}
+        </if>
+        ORDER BY create_time DESC, id DESC
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countPointRecords" resultType="java.lang.Long">
+        SELECT COUNT(1) FROM point_record
+        WHERE deleted = 0
+        <if test="userId != null">
+            AND user_id = #{userId}
+        </if>
+        <if test="changeType != null">
+            AND change_type = #{changeType}
+        </if>
+    </select>
+
+    <update id="syncUserPoints">
+        UPDATE sys_user SET points = #{balance} WHERE id = #{userId} AND deleted = 0
+    </update>
+
+    <update id="updateUserLevel">
+        UPDATE sys_user SET member_level_id = #{levelId} WHERE id = #{userId} AND deleted = 0
+    </update>
+
+</mapper>

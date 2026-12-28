@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.movie.mapper.ReviewMapper">
+
+    <sql id="reviewColumns">
+        r.id, r.movie_id AS movieId, r.user_id AS userId, r.order_id AS orderId,
+        r.rating, r.content, r.status, r.audit_user_id AS auditUserId,
+        r.audit_time AS auditTime, r.create_time AS createTime, r.update_time AS updateTime,
+        m.name AS movieTitle, u.username, u.nickname,
+        (SELECT COUNT(1) FROM review_like rl
+          WHERE rl.review_id = r.id AND rl.like_type = 1 AND rl.deleted = 0) AS likeCount
+    </sql>
+
+    <sql id="adminWhere">
+        FROM movie_review r
+        LEFT JOIN movie m ON m.id = r.movie_id AND m.deleted = 0
+        LEFT JOIN sys_user u ON u.id = r.user_id AND u.deleted = 0
+        WHERE r.deleted = 0
+        <if test="keyword != null and keyword != ''">
+            AND (r.content LIKE CONCAT('%', #{keyword}, '%')
+                 OR u.username LIKE CONCAT('%', #{keyword}, '%')
+                 OR u.nickname LIKE CONCAT('%', #{keyword}, '%')
+                 OR m.name LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        <if test="movieId != null">
+            AND r.movie_id = #{movieId}
+        </if>
+        <if test="status != null">
+            AND r.status = #{status}
+        </if>
+    </sql>
+
+    <select id="pageAdminReviews" resultType="com.movie.vo.ReviewVO">
+        SELECT <include refid="reviewColumns"/>
+        <include refid="adminWhere"/>
+        ORDER BY r.create_time DESC, r.id DESC
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countAdminReviews" resultType="java.lang.Long">
+        SELECT COUNT(1)
+        <include refid="adminWhere"/>
+    </select>
+
+    <select id="pagePublicReviews" resultType="com.movie.vo.ReviewVO">
+        SELECT <include refid="reviewColumns"/>
+        FROM movie_review r
+        LEFT JOIN movie m ON m.id = r.movie_id AND m.deleted = 0
+        LEFT JOIN sys_user u ON u.id = r.user_id AND u.deleted = 0
+        WHERE r.deleted = 0
+        <if test="movieId != null">
+            AND r.movie_id = #{movieId}
+        </if>
+        <if test="userId != null">
+            AND r.user_id = #{userId}
+        </if>
+        <if test="status != null">
+            AND r.status = #{status}
+        </if>
+        ORDER BY r.create_time DESC, r.id DESC
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countPublicReviews" resultType="java.lang.Long">
+        SELECT COUNT(1) FROM movie_review r
+        WHERE r.deleted = 0
+        <if test="movieId != null">
+            AND r.movie_id = #{movieId}
+        </if>
+        <if test="userId != null">
+            AND r.user_id = #{userId}
+        </if>
+        <if test="status != null">
+            AND r.status = #{status}
+        </if>
+    </select>
+
+    <select id="selectReviewById" resultType="com.movie.vo.ReviewVO">
+        SELECT <include refid="reviewColumns"/>
+        FROM movie_review r
+        LEFT JOIN movie m ON m.id = r.movie_id AND m.deleted = 0
+        LEFT JOIN sys_user u ON u.id = r.user_id AND u.deleted = 0
+        WHERE r.deleted = 0 AND r.id = #{id}
+    </select>
+
+    <insert id="insertReview" parameterType="com.movie.entity.MovieReview" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO movie_review (movie_id, user_id, order_id, rating, content, status)
+        VALUES (#{movieId}, #{userId}, #{orderId}, #{rating}, #{content}, #{status})
+    </insert>
+
+    <update id="updateReviewStatus">
+        UPDATE movie_review
+        SET status = #{status},
+            audit_user_id = #{auditUserId},
+            audit_time = #{auditTime}
+        WHERE id = #{id} AND deleted = 0
+    </update>
+
+    <update id="deleteReviewById">
+        UPDATE movie_review SET deleted = 1 WHERE id = #{id} AND deleted = 0
+    </update>
+
+    <update id="deleteLikeByReviewId">
+        UPDATE review_like SET deleted = 1 WHERE review_id = #{reviewId} AND deleted = 0
+    </update>
+
+    <select id="countReviewsByUserMovie" resultType="java.lang.Long">
+        SELECT COUNT(1) FROM movie_review
+        WHERE user_id = #{userId} AND movie_id = #{movieId} AND deleted = 0
+    </select>
+
+    <select id="selectLike" resultType="com.movie.entity.ReviewLike">
+        SELECT id, review_id AS reviewId, user_id AS userId, like_type AS likeType,
+               reason, create_time AS createTime, update_time AS updateTime, deleted
+        FROM review_like
+        WHERE review_id = #{reviewId} AND user_id = #{userId} AND like_type = #{likeType}
+        LIMIT 1
+    </select>
+
+    <insert id="insertLike" parameterType="com.movie.entity.ReviewLike" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO review_like (review_id, user_id, like_type, reason)
+        VALUES (#{reviewId}, #{userId}, #{likeType}, #{reason})
+    </insert>
+
+    <update id="restoreLike">
+        UPDATE review_like SET deleted = 0 WHERE id = #{id}
+    </update>
+
+    <update id="deleteLike">
+        UPDATE review_like SET deleted = 1 WHERE id = #{id} AND deleted = 0
+    </update>
+
+    <select id="countLikes" resultType="java.lang.Long">
+        SELECT COUNT(1) FROM review_like
+        WHERE review_id = #{reviewId} AND like_type = 1 AND deleted = 0
+    </select>
+
+    <update id="recomputeMovieScore">
+        UPDATE movie m
+        SET m.score = COALESCE((
+                SELECT ROUND(AVG(r.rating) * 2, 1)
+                FROM movie_review r
+                WHERE r.movie_id = m.id AND r.status = 1 AND r.deleted = 0), 0.0),
+            m.score_count = COALESCE((
+                SELECT COUNT(1)
+                FROM movie_review r
+                WHERE r.movie_id = m.id AND r.status = 1 AND r.deleted = 0), 0)
+        WHERE m.id = #{movieId} AND m.deleted = 0
+    </update>
+
+</mapper>

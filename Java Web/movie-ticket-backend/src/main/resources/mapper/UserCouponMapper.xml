@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.movie.mapper.UserCouponMapper">
+
+    <!-- 下单核销：CAS 更新，返回 0 表示券已被占用或状态变化，由调用方抛出业务异常回滚整单 -->
+    <update id="consumeById">
+        UPDATE user_coupon
+        SET status = 1,
+            order_no = #{orderNo},
+            use_time = NOW(),
+            update_time = NOW()
+        WHERE id = #{id}
+          AND user_id = #{userId}
+          AND status = 0
+          AND deleted = 0
+    </update>
+
+    <!-- 订单取消 / 超时：退回优惠券，清空订单号与使用时间，保留原过期时间 -->
+    <update id="releaseByOrderNo">
+        UPDATE user_coupon
+        SET status = 0,
+            order_no = NULL,
+            use_time = NULL,
+            update_time = NOW()
+        WHERE order_no = #{orderNo}
+          AND status = 1
+          AND deleted = 0
+    </update>
+
+    <!-- 懒过期：仅处理当前用户的未使用券 -->
+    <update id="expireForUser">
+        UPDATE user_coupon
+        SET status = 2,
+            update_time = NOW()
+        WHERE user_id = #{userId}
+          AND status = 0
+          AND expire_time IS NOT NULL
+          AND expire_time &lt; NOW()
+          AND deleted = 0
+    </update>
+
+    <sql id="userCouponColumns">
+        uc.id            AS id,
+        uc.coupon_id     AS couponId,
+        uc.coupon_no     AS couponNo,
+        uc.status        AS status,
+        uc.order_no      AS orderNo,
+        uc.receive_time  AS receiveTime,
+        uc.use_time      AS useTime,
+        uc.expire_time   AS expireTime,
+        c.name           AS name,
+        c.coupon_type    AS couponType,
+        c.face_value     AS faceValue,
+        c.discount_rate  AS discountRate,
+        c.min_amount     AS minAmount,
+        c.max_discount   AS maxDiscount,
+        c.scope_type     AS scopeType,
+        c.scope_ids      AS scopeIds,
+        c.description    AS description,
+        c.valid_type     AS validType,
+        c.start_time     AS startTime,
+        c.end_time       AS endTime,
+        c.status         AS couponStatus,
+        c.valid_days     AS validDays
+    </sql>
+
+    <select id="selectMyCoupons" resultType="com.movie.vo.UserCouponVO">
+        SELECT
+        <include refid="userCouponColumns"/>
+        FROM user_coupon uc
+        INNER JOIN coupon c ON c.id = uc.coupon_id AND c.deleted = 0
+        WHERE uc.user_id = #{userId}
+          AND uc.deleted = 0
+        <if test="status != null">
+          AND uc.status = #{status}
+        </if>
+        ORDER BY uc.status ASC, uc.expire_time ASC, uc.id DESC
+    </select>
+
+    <select id="selectUsableCoupons" resultType="com.movie.vo.UserCouponVO">
+        SELECT
+        <include refid="userCouponColumns"/>
+        FROM user_coupon uc
+        INNER JOIN coupon c ON c.id = uc.coupon_id AND c.deleted = 0
+        WHERE uc.user_id = #{userId}
+          AND uc.status = 0
+          AND uc.deleted = 0
+          AND (uc.expire_time IS NULL OR uc.expire_time &gt; NOW())
+        ORDER BY uc.expire_time ASC, uc.id ASC
+    </select>
+
+    <select id="selectStats" resultType="com.movie.vo.CouponStatsVO">
+        SELECT
+            c.id                                   AS couponId,
+            c.name                                 AS name,
+            c.total_count                          AS totalCount,
+            c.received_count                       AS receivedCount,
+            COALESCE(SUM(CASE WHEN uc.status = 1 THEN 1 ELSE 0 END), 0) AS usedCount,
+            COALESCE(SUM(CASE WHEN uc.status = 0 THEN 1 ELSE 0 END), 0) AS unusedCount,
+            COALESCE(SUM(CASE WHEN uc.status = 2 THEN 1 ELSE 0 END), 0) AS expiredCount
+        FROM coupon c
+        LEFT JOIN user_coupon uc ON uc.coupon_id = c.id AND uc.deleted = 0
+        WHERE c.id = #{couponId}
+          AND c.deleted = 0
+        GROUP BY c.id, c.name, c.total_count, c.received_count
+    </select>
+
+    <select id="countClaimed" resultType="int">
+        SELECT COUNT(1)
+        FROM user_coupon
+        WHERE user_id = #{userId}
+          AND coupon_id = #{couponId}
+          AND deleted = 0
+    </select>
+
+</mapper>

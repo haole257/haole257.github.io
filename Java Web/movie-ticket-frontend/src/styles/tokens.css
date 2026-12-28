@@ -1,0 +1,224 @@
+/* ==========================================================================
+   设计令牌（电影票购票网站 UI 配色规范 V1.0）
+   深色影院氛围 / 品牌靛蓝 #4F46E5 / 价格琥珀 #F59E0B / 座位 7 态色
+   保留 --ui-* 与 --admin-* 兼容别名，所有旧组件自动继承新色板
+   ========================================================================== */
+:root {
+  /* ---------- 品牌色 ---------- */
+  --color-primary: #4F46E5;
+  --color-primary-hover: #4338CA;
+  --color-primary-active: #3730A3;
+  --color-primary-light: #EEF2FF;
+  --color-secondary: #7C3AED;
+  --color-secondary-hover: #6D28D9;
+  --color-secondary-light: #F5F3FF;
+  --brand-gradient: linear-gradient(135deg, #4F46E5 0%, #7C3AED 100%);
+
+  /* ---------- 深色背景与表面 ---------- */
+  --bg-page: #0F172A;
+  --bg-card: #1E293B;
+  --bg-surface: #334155;
+  --bg-hover: #334155;
+  --bg-overlay: rgba(2, 6, 23, 0.72);
+
+  /* ---------- 浅色背景与表面 ---------- */
+  --bg-page-light: #F8FAFC;
+  --bg-card-light: #FFFFFF;
+  --bg-surface-light: #F1F5F9;
+  --bg-hover-light: #F1F5F9;
+
+  /* ---------- 文字色 ---------- */
+  --text-primary: #F8FAFC;
+  --text-secondary: #CBD5E1;
+  --text-muted: #94A3B8;
+  --text-disabled: #64748B;
+  --text-primary-light: #0F172A;
+  --text-secondary-light: #475569;
+  --text-muted-light: #475569;
+  --text-disabled-light: #64748B;
+  /* 深色主题显式别名（避免与 index.css 浅色兼容别名冲突） */
+  --text-secondary-dark: #CBD5E1;
+  --text-muted-dark: #94A3B8;
+
+  /* ---------- 边框与分割线 ---------- */
+  --border-dark: #334155;
+  --border-light: #E2E8F0;
+  --border-focus: #818CF8;
+  --divider-dark: #1E293B;
+  --divider-light: #E2E8F0;
+
+  /* ---------- 功能状态色 ---------- */
+  --color-success: #22C55E;
+  --color-success-bg: #DCFCE7;
+  --color-success-text: #166534;
+  --color-warning: #F97316;
+  --color-warning-bg: #FFEDD5;
+  --color-warning-text: #9A3412;
+  --color-error: #EF4444;
+  --color-error-bg: #FEE2E2;
+  --color-error-text: #991B1B;
+  --color-info: #38BDF8;
+  --color-info-bg: #E0F2FE;
+  --color-info-text: #075985;
+  --color-price: #F59E0B;
+  --color-price-dark: #FBBF24;
+  --color-price-hover: #D97706;
+  --color-price-bg: #FEF3C7;
+  --color-price-text: #92400E;
+
+  /* ---------- 填充型状态标签底色（白字需 ≥4.5:1，故比语义色更深） ---------- */
+  --color-success-strong: #15803D;
+  --color-warning-strong: #C2410C;
+  --color-danger-strong: #B91C1C;
+  --color-info-strong: #0369A1;
+
+  /* ---------- 座位状态色 ---------- */
+  /* 填充色遵循 V1.0 色板；座位编号文字在同色系内加深以达 WCAG AA ≥ 4.5:1 */
+  --seat-available: #38BDF8;
+  --seat-available-text: #082F49;
+  --seat-selected: #4F46E5;
+  --seat-selected-text: #FFFFFF;
+  --seat-sold: #475569;
+  --seat-sold-text: #CBD5E1;
+  --seat-unavailable: #334155;
+  --seat-unavailable-text: #CBD5E1;
+  --seat-vip: #F59E0B;
+  --seat-vip-text: #451A03;
+  --seat-couple: #EC4899;
+  --seat-couple-text: #3B071E;
+  --seat-accessible: #22C55E;
+  --seat-accessible-text: #052E16;
+
+  /* ---------- 圆角与阴影 ---------- */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+  --shadow-card: 0 10px 30px rgba(2, 6, 23, 0.28);
+  --shadow-float: 0 18px 48px rgba(2, 6, 23, 0.42);
+  --shadow-hover: var(--shadow-float);
+  --shadow-soft: 0 2px 12px rgba(15, 23, 42, 0.08);
+
+  /* ---------- 间距 / 字号 / 布局 ---------- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --font-xs: 12px;
+  --font-sm: 13px;
+  --font-base: 14px;
+  --font-md: 16px;
+  --font-lg: 20px;
+  --font-xl: 28px;
+  --font-2xl: 36px;
+  --layout-width: 1200px;
+  --layout-width-admin: 1280px;
+  --header-height: 60px;
+  --bottom-nav-height: 58px;
+
+  /* ========== 兼容别名：旧 --ui-* / --admin-* 变量统一指向规范色板 ========== */
+  --ui-primary: var(--color-primary);
+  --ui-primary-hover: var(--color-primary-hover);
+  --ui-primary-active: var(--color-primary-active);
+  --ui-primary-dark: var(--color-primary-hover);
+  --ui-primary-light: var(--color-primary-light);
+  --ui-secondary: var(--color-secondary);
+  --ui-accent: var(--color-price);
+  --ui-success: var(--color-success);
+  --ui-warning: var(--color-warning);
+  --ui-danger: var(--color-error);
+  --ui-info: var(--color-info);
+
+  --ui-bg: var(--bg-page);
+  --ui-surface: var(--bg-card);
+  --ui-surface-2: var(--bg-surface);
+  --ui-surface-3: var(--bg-hover);
+  --ui-text: var(--text-primary);
+  --ui-muted: var(--text-secondary);
+  --ui-dim: var(--text-muted);
+  --ui-disabled: var(--text-disabled);
+  --ui-border: var(--border-dark);
+
+  --admin-bg: var(--bg-page-light);
+  --admin-surface: var(--bg-card-light);
+  --admin-surface-2: var(--bg-surface-light);
+  --admin-primary: var(--color-primary);
+  --admin-text: var(--text-primary-light);
+  --admin-muted: var(--text-secondary-light);
+  --admin-border: var(--border-light);
+}
+
+/* 用户端：深色影院主题，Element Plus 变量整体适配 V1.0 色板 */
+body[data-theme='cinema'] {
+  --el-color-primary: var(--color-primary);
+  --el-color-primary-light-3: #6366F1;
+  --el-color-primary-light-5: #818CF8;
+  --el-color-primary-light-7: #A5B4FC;
+  --el-color-primary-light-8: #C7D2FE;
+  --el-color-primary-light-9: var(--color-primary-light);
+  --el-color-primary-dark-2: var(--color-primary-hover);
+  --el-color-success: var(--color-success);
+  --el-color-success-light-9: var(--color-success-bg);
+  --el-color-warning: var(--color-warning);
+  --el-color-warning-light-9: var(--color-warning-bg);
+  --el-color-danger: var(--color-error);
+  --el-color-danger-light-9: var(--color-error-bg);
+  --el-color-info: var(--color-info);
+  --el-color-info-light-9: var(--color-info-bg);
+  --el-bg-color: var(--bg-card);
+  --el-bg-color-page: var(--bg-page);
+  --el-bg-color-overlay: var(--bg-card);
+  --el-text-color-primary: var(--text-primary);
+  --el-text-color-regular: var(--text-secondary);
+  --el-text-color-secondary: var(--text-muted);
+  /* 弱化/禁用文字提亮到 #94A3B8：#64748B 在深底仅 3.75:1，不满足 AA */
+  --el-text-color-placeholder: #94A3B8;
+  --el-text-color-disabled: #94A3B8;
+  --el-border-color: var(--border-dark);
+  --el-border-color-light: var(--border-dark);
+  --el-border-color-lighter: #293548;
+  --el-border-color-extra-light: #243044;
+  --el-fill-color-blank: var(--bg-card);
+  --el-fill-color-light: var(--bg-surface);
+  --el-fill-color-lighter: var(--bg-surface);
+  --el-fill-color-extra-light: var(--bg-card);
+  --el-fill-color: var(--bg-surface);
+  --el-fill-color-dark: var(--bg-surface);
+  --el-mask-color: var(--bg-overlay);
+  --el-border-radius-base: 10px;
+  --el-box-shadow: var(--shadow-card);
+  --el-box-shadow-light: var(--shadow-card);
+  color-scheme: dark;
+}
+
+/* 管理端：浅色专业主题，与规范浅色模式一致 */
+body[data-theme='admin'] {
+  --el-color-primary: var(--color-primary);
+  --el-color-primary-light-3: #6366F1;
+  --el-color-primary-light-5: #818CF8;
+  --el-color-primary-light-7: #A5B4FC;
+  --el-color-primary-light-8: #C7D2FE;
+  --el-color-primary-light-9: var(--color-primary-light);
+  --el-color-primary-dark-2: var(--color-primary-hover);
+  --el-color-success: var(--color-success);
+  --el-color-warning: var(--color-warning);
+  --el-color-danger: var(--color-error);
+  --el-color-info: var(--color-info);
+  --el-bg-color: var(--bg-card-light);
+  --el-bg-color-page: var(--bg-page-light);
+  --el-bg-color-overlay: var(--bg-card-light);
+  --el-text-color-primary: var(--text-primary-light);
+  --el-text-color-regular: var(--text-secondary-light);
+  --el-text-color-secondary: var(--text-muted-light);
+  --el-text-color-placeholder: var(--text-muted-light);
+  --el-border-color: var(--border-light);
+  --el-border-color-light: var(--border-light);
+  --el-border-color-lighter: var(--divider-light);
+  --el-fill-color-blank: var(--bg-card-light);
+  --el-fill-color-light: var(--bg-surface-light);
+  --el-fill-color-lighter: var(--bg-surface-light);
+  --el-border-radius-base: 10px;
+  color-scheme: light;
+}
