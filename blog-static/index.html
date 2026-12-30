@@ -4,10 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>烧冻鸡翅的小站</title>
-<link href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@300;400;600;700;900&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin><link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@400;500;600;700;900&family=Noto+Sans+SC:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="style.css">
+
+<link rel="stylesheet" href="starry.css">
 </head>
-<body data-page="home">
+<body class="starry-body" data-page="index" data-starry="collapsed">
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true"><defs>
 <symbol id="ico-home" viewBox="0 0 24 24"><path d="M4 10l8-7 8 7v10a1 1 0 01-1 1H5a1 1 0 01-1-1V10z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 21V12h6v9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="ico-article" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 8h8M8 12h8M8 16h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
@@ -34,22 +36,38 @@
 <symbol id="ico-book" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2V3zM22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7V3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
 <symbol id="ico-eat" viewBox="0 0 24 24"><path d="M18 8h1a4 4 0 010 8h-1M6 8v13M6 8a4 4 0 014-4h.5a3.5 3.5 0 010 7H8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 8h2M18 2v4M18 18v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
 </defs></svg>
-<div class="noise"></div>
-<div class="aurora"><div class="aurora-band"></div><div class="aurora-band"></div><div class="aurora-band"></div><div class="aurora-band"></div></div>
-<div class="stars" id="stars"></div>
-<div id="petals"></div>
-<div class="danmaku-layer" id="danmakuLayer"></div>
-<div class="wrap">
-<nav class="nav">
-  <a href="index.html" class="nav-logo" style="text-decoration:none"><svg class="ico"><use href="#ico-star"/></svg>烧冻鸡翅</a>
-  <div class="nav-links">
-    <a href="index.html" data-page="home"><svg class="ico"><use href="#ico-home"/></svg>首頁</a>
-    <a href="posts.html" data-page="posts"><svg class="ico"><use href="#ico-article"/></svg>文章</a>
-    <a href="chatters.html" data-page="chatters"><svg class="ico"><use href="#ico-chat"/></svg>說說</a>
-    <a href="about.html" data-page="about"><svg class="ico"><use href="#ico-person"/></svg>關於</a>
-    <button class="theme-btn" id="themeBtn" title="主題切換"><svg class="ico"><use href="#ico-moon"/></svg></button>
-  </div>
-</nav><div class="splash" id="splash"><div class="splash-orbit"><div class="splash-ring"></div><div class="splash-ring"></div><div class="splash-ring"></div></div><div class="splash-logo">✦</div><div class="splash-name">烧冻鸡翅</div><div class="splash-tag">烧 冻 鸡 翅 的 小 站</div></div>
+<img id="starryTexture" src="assets/starry-panel.webp" alt="" aria-hidden="true">
+<canvas id="starryCanvas" aria-hidden="true"></canvas>
+
+<button id="starryDock" class="starry-dock" type="button" aria-label="展开星夜总览" aria-expanded="false" title="点击展开星夜总览">
+  <span class="starry-dock-star" aria-hidden="true">✦</span>
+  <span class="starry-dock-hint">点击星星 · 展开星夜总览</span>
+</button>
+
+<div id="starryFrame" class="starry-frame" aria-hidden="true">
+  <aside class="starry-side" aria-label="星夜导航">
+          <a class="starry-side-btn" href="posts.html" data-nav="search" data-label="搜索文章" aria-label="搜索文章" title="搜索文章"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.3"/><path d="M15.8 15.8 20.4 20.4"/></svg></a>
+          <a class="starry-side-btn active" href="index.html" data-nav="home" data-label="首页" aria-label="首页" title="首页" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="3.2" y="3.2" width="7.2" height="7.2" rx="2"/><rect x="13.6" y="3.2" width="7.2" height="7.2" rx="2"/><rect x="3.2" y="13.6" width="7.2" height="7.2" rx="2"/><rect x="13.6" y="13.6" width="7.2" height="7.2" rx="2"/></svg></a>
+          <a class="starry-side-btn" href="posts.html" data-nav="posts" data-label="文章" aria-label="文章" title="文章"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.8" width="18" height="14.4" rx="2.6"/><circle cx="8.4" cy="9.8" r="1.5"/><path d="M3.8 17.2 9.4 12l4 3.6 3-2.5 3.8 3.6"/></svg></a>
+          <a class="starry-side-btn" href="chatters.html" data-nav="chatters" data-label="说说" aria-label="说说" title="说说"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 8.6c2.2 0 2.2 1.6 4.4 1.6s2.2-1.6 4.4-1.6 2.2 1.6 4.4 1.6 2.2-1.6 4.8-1.6"/><path d="M3 13.4c2.2 0 2.2 1.6 4.4 1.6s2.2-1.6 4.4-1.6 2.2 1.6 4.4 1.6 2.2-1.6 4.8-1.6" opacity=".72"/><path d="M5 18c1.6 0 1.6 1 3.2 1s1.6-1 3.2-1 1.6 1 3.2 1 1.6-1 3.2-1" opacity=".45"/></svg></a>
+          <button class="starry-side-btn" id="musicToggle" type="button" data-nav="music" data-label="音乐播放器" aria-label="音乐播放器" title="音乐播放器"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6.4l10-2v11.2"/><ellipse cx="6.4" cy="18" rx="2.6" ry="2"/><ellipse cx="16.4" cy="15.6" rx="2.6" ry="2"/></svg><span class="music-eq" aria-hidden="true"><i></i><i></i><i></i></span></button>
+          <a class="starry-side-btn" href="about.html" data-nav="about" data-label="关于" aria-label="关于" title="关于"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2a8.8 8.8 0 1 0 0 17.6c1.4 0 2.2-.9 2.2-1.9 0-1.6-1.2-2.1-1.2-3.3 0-1 .8-1.7 1.9-1.7h2.3c2 0 3.6-1.4 3.6-3.6 0-4-4-7.1-8.8-7.1Z"/><circle cx="8" cy="10" r="1.05" fill="currentColor" stroke="none"/><circle cx="11.6" cy="7.3" r="1.05" fill="currentColor" stroke="none"/><circle cx="16" cy="9" r="1.05" fill="currentColor" stroke="none"/></svg></a>
+  </aside>
+  <section class="starry-panel">
+    <header class="starry-head">
+      <div class="starry-title">
+        <span class="starry-spark" aria-hidden="true">✦</span>
+        <h1 class="starry-title-text">星夜总览</h1>
+        <span class="starry-title-line" aria-hidden="true"></span>
+      </div>
+      <div class="starry-tools">
+        <button class="starry-tool" type="button" data-starry-immersive aria-pressed="false" data-label="沉浸模式 · 只留画框" aria-label="沉浸模式" title="沉浸模式 · 只留画框"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.4 12s3.4-5.9 9.6-5.9S21.6 12 21.6 12s-3.4 5.9-9.6 5.9S2.4 12 2.4 12Z"/><circle cx="12" cy="12" r="2.7"/></svg></button>
+        <button class="starry-tool" type="button" data-starry-theme data-label="切换蓝 / 紫主题" aria-label="切换蓝紫主题" title="切换蓝 / 紫主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.4 14.6A8.8 8.8 0 0 1 9.4 3.6a8.9 8.9 0 1 0 11 11Z"/></svg></button>
+        <button class="starry-tool" type="button" data-starry-collapse data-label="收起为星星" aria-label="收起为星星" title="收起为星星"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M5.6 12h12.8"/></svg></button>
+      </div>
+    </header>
+    <div class="starry-scroll" id="starryScroll" tabindex="0">
+      <div class="wrap">
 <div class="hero-zone"><div class="hero-av"><div class="hero-av-inner">🌌</div></div><div class="hero"><h1>烧冻鸡翅的小站</h1><div class="sub">✦ 写代码 · 做嵌入式 · 记录生活 ✦</div></div></div>
 <div class="info-row">
   <div class="info-pill"><svg class="ico"><use href="#ico-clock"/></svg><span class="pv" id="liveClock">00:00</span><span class="pl" id="liveDate">載入中</span></div>
@@ -66,20 +84,23 @@
 <div class="col-block"><div class="col-head"><svg class="ico"><use href="#ico-chat"/></svg> 最新說說<a href="chatters.html">全部 <svg class="ico"><use href="#ico-arrow"/></svg></a></div><div class="col-list" id="latestChatters"></div></div></div>
 <a id="featLink" href="article.html?id=1" style="text-decoration:none;color:inherit"><div class="feat-wrap"><div class="feat-card"><div class="feat-cv" id="featCv">🚀</div><div class="feat-body"><div class="feat-badge">FEATURED</div><h2 id="featTitle">最新文章</h2><p id="featExcerpt"></p><span id="featMeta" style="font-size:0.82em;color:var(--text2);font-family:Space Grotesk,sans-serif"></span></div></div></div></a>
 <div class="bottom-stats"><div class="stat-box"><div class="stat-num" id="statPosts">22</div><div class="stat-unit">文章</div></div><div class="stat-box"><div class="stat-num">5</div><div class="stat-unit">說說</div></div><div class="stat-box"><div class="stat-num" id="statDays">1</div><div class="stat-unit">天運行</div></div><div class="stat-box"><div class="stat-num" id="statCats">2</div><div class="stat-unit">分類</div></div></div>
-<footer class="footer"><p>Made with <span class="heart">💜</span> · 烧冻鸡翅的小站 © 2026</p></footer>
+      </div>
+    </div>
+  </section>
 </div>
+
+<button class="starry-restore" id="starryRestoreChip" type="button">✦ 显示界面</button>
+<div class="music-panel" id="musicPanel"></div>
+<div class="share-toast" id="shareToast">🔗 連結已複製！</div>
+<div class="read-progress" id="readProgress"></div>
+
 <script src="posts-data.js"></script>
-<script src="app.js"></script>
 <script src="effects.js"></script>
-<script src="fish.js"></script>
+<script src="starry-ui.js"></script>
 <script src="router.js"></script>
 <script>
+
 (function() {
-  (function() {
-    var splash = document.getElementById("splash");
-    if (sessionStorage.getItem("splash")) { splash.classList.add("hide"); }
-    else { setTimeout(function() { splash.classList.add("hide"); sessionStorage.setItem("splash", "1"); }, 1000); }
-  })();
   function updateClock() {
     var n = new Date();
     document.getElementById("liveClock").textContent = n.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
@@ -115,13 +136,7 @@
     var days = Math.max(1, Math.round((Date.now() - firstDate.getTime()) / 86400000) + 1);
     document.getElementById("statDays").textContent = days;
   }})();
+
 </script>
-
-<!-- Music Player -->
-<button class="music-toggle" id="musicToggle" title="音樂播放器" onclick="toggleMusic()"><svg class="ico" style="width:1.3em;height:1.3em"><use href="#ico-music"/></svg></button>
-<div class="music-panel" id="musicPanel">
-</div>
-
-<button class="back-top" id="backTop" onclick="window.scrollTo({top:0,behavior:"smooth"})" title="回到頂部"><svg class="ico"><use href="#ico-arrow" style="transform:rotate(-90deg)"/></svg></button>
 </body>
 </html>

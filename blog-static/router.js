@@ -1,33 +1,54 @@
 /* ============================================================
-   站内 SPA 路由：切换页面时不重新加载整页，音乐/背景/雪花/动态线条持续运行
+   站内 SPA 路由：只替换星夜导航壳里的 .wrap 内容，
+   画布、星夜挂件、音乐播放器保持不重新加载。
    ============================================================ */
 (function () {
   'use strict';
   var navigating = false;
+  var activeIntervals = [];
+  var activeListeners = [];
 
-  function ensureExtras() {
-    var box = document.getElementById('spaExtras');
-    if (!box) {
-      box = document.createElement('div');
-      box.id = 'spaExtras';
-      var anchor = document.getElementById('musicToggle') || document.getElementById('backTop') || document.body.lastChild;
-      if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(box, anchor);
-      else document.body.appendChild(box);
-    }
-    return box;
+  // 初始页面（非 SPA 换页进入）创建的内联定时器也要纳入清理范围，
+  // 否则从首页切走后 updateClock 仍会每 30 秒找已不存在的 #liveClock。
+  var nativeSetInterval = window.setInterval;
+  window.setInterval = function (fn, delay) {
+    var id = nativeSetInterval.call(window, fn, delay);
+    activeIntervals.push(id);
+    return id;
+  };
+
+  // 清理上一页内联脚本留下的定时器和 window/document 监听，避免切页后继续运行
+  function cleanupPageRuntime() {
+    activeIntervals.forEach(function (id) { try { clearInterval(id); } catch (e) {} });
+    activeIntervals = [];
+    activeListeners.forEach(function (l) {
+      try { l.target.removeEventListener(l.type, l.fn, l.opts); } catch (e) {}
+    });
+    activeListeners = [];
   }
 
   function runInlineScripts(doc) {
     var scripts = doc.querySelectorAll('script:not([src])');
     if (!scripts.length) return;
     var captured = [];
+    var addedListeners = [];
+    var addedIntervals = [];
     var origAdd = EventTarget.prototype.addEventListener;
+    var origSetInterval = window.setInterval;
     EventTarget.prototype.addEventListener = function (type, fn, opts) {
       if (type === 'DOMContentLoaded' && (this === document || this === window)) {
         captured.push(fn);
         return;
       }
+      if (this === window || this === document) {
+        addedListeners.push({ target: this, type: type, fn: fn, opts: opts });
+      }
       return origAdd.call(this, type, fn, opts);
+    };
+    window.setInterval = function (fn, delay) {
+      var id = origSetInterval.call(window, fn, delay);
+      addedIntervals.push(id);
+      return id;
     };
     try {
       scripts.forEach(function (sc) {
@@ -42,7 +63,10 @@
       console.error('SPA inline script error', e);
     } finally {
       EventTarget.prototype.addEventListener = origAdd;
+      window.setInterval = origSetInterval;
     }
+    activeIntervals = addedIntervals;
+    activeListeners = addedListeners;
     captured.forEach(function (fn) {
       try { fn.call(document, { type: 'DOMContentLoaded', target: document }); }
       catch (e) { console.error('SPA page init error', e); }
@@ -51,76 +75,42 @@
 
   function swapPage(html, url, push) {
     var doc = new DOMParser().parseFromString(html, 'text/html');
-    var fWrap = doc.querySelector('.wrap');
-    if (!fWrap) { window.location.href = url; return; }
-    var curWrap = document.querySelector('.wrap');
-    if (!curWrap) { window.location.href = url; return; }
-    var nav = curWrap.querySelector('.nav');
-    var footer = curWrap.querySelector('.footer');
-    if (!nav || !footer) { window.location.href = url; return; }
+    var newWrap = doc.querySelector('.wrap');
+    var curWrap = document.querySelector('.starry-frame .wrap');
+    if (!newWrap || !curWrap) { window.location.href = url; return; }
 
-    // 1) 移除当前页面内容，保留导航、页脚、背景、音乐播放器
-    Array.prototype.slice.call(curWrap.children).forEach(function (child) {
-      if (child !== nav && child !== footer) child.parentNode.removeChild(child);
-    });
-    var extras = ensureExtras();
-    extras.innerHTML = '';
+    // 0) 清理上一页内联脚本的定时器/全局监听
+    cleanupPageRuntime();
 
-    // 2) 插入新页面内容（保留 nav/footer 外壳）
-    Array.prototype.slice.call(fWrap.children).forEach(function (child) {
-      if (child.classList && (child.classList.contains('nav') || child.classList.contains('footer'))) return;
-      var clone = document.importNode(child, true);
-      if (clone.id === 'splash') {
-        clone.classList.add('hide');
-        clone.style.display = 'none';
-      }
-      curWrap.insertBefore(clone, footer);
-    });
+    // 1) 只替换页面内容区（保留星夜外壳 / 侧栏 / 音乐播放器 / 画布）
+    curWrap.innerHTML = newWrap.innerHTML;
 
-    // 3) 页面级浮层（发表文章弹窗、复制提示、阅读进度条等）
-    ['#articleModal', '#shareToast', '#readProgress'].forEach(function (sel) {
-      var el = doc.querySelector(sel);
-      if (el) extras.appendChild(document.importNode(el, true));
-    });
-
-    // 4) 更新导航高亮与 body data-page
-    var targetFile = new URL(url, location.href).pathname.split('/').pop() || 'index.html';
-    var activeHref = targetFile === 'article.html' ? 'posts.html' : targetFile;
-    nav.querySelectorAll('.nav-links a').forEach(function (a) {
-      a.classList.toggle('active', a.getAttribute('href') === activeHref);
-    });
-    document.body.dataset.page = doc.body ? (doc.body.dataset.page || '') : '';
-
-    // 5) 先更新地址栏，保证页面脚本读取 location.search（例如 article.html?id=22）拿到新参数
+    // 2) 更新 body data-page 与页面标题
+    document.body.dataset.page = doc.body ? (doc.body.dataset.page || 'home') : 'home';
     var u = new URL(url, location.href);
     if (push) history.pushState({ spa: 1 }, '', u.href);
     window.__spaLastUrl = u.href;
 
-    // 6) 更新标题（同时更新标题恶搞模块的 baseTitle）
-    var newTitle = doc.title || '';
-    if (window.__setBaseTitle) window.__setBaseTitle(newTitle);
-    else document.title = newTitle;
+    var newTitle = doc.title || document.title;
+    document.title = newTitle;
 
-    // 7) 执行目标页面内联脚本
+    // 3) 执行目标页面内联脚本（页面脚本可以读取新的 location.search）
     runInlineScripts(doc);
-    // 页面脚本可能改了标题（如文章页用文章标题覆盖），同步给标题恶搞模块
-    if (document.title && window.__setBaseTitle) window.__setBaseTitle(document.title);
+    if (window.__setBaseTitle) window.__setBaseTitle(document.title);
 
-    // 8) 滚动到顶部/锚点
+    // 4) 通知星夜导航更新高亮、页码与滚动位置
+    if (window.StarryUI && window.StarryUI.onNavigate) window.StarryUI.onNavigate();
+    else {
+      var sc = document.getElementById('starryScroll');
+      if (sc) sc.scrollTop = 0;
+    }
+
+    // 5) 处理锚点
     if (u.hash) {
       var anchor = document.querySelector(u.hash);
-      if (anchor) anchor.scrollIntoView();
-      else window.scrollTo(0, 0);
-    } else {
-      window.scrollTo(0, 0);
+      if (anchor && anchor.scrollIntoView) anchor.scrollIntoView();
     }
 
-    // 8) 延迟重新跑一遍彩虹字扫描（捕获动态渲染出来的内容）
-    if (window.__applyRainbow) {
-      setTimeout(window.__applyRainbow, 60);
-      setTimeout(window.__applyRainbow, 500);
-    }
-    // 9) 关闭可能残留的移动端/桌面弹层状态
     document.documentElement.classList.remove('modal-open');
   }
 
@@ -132,17 +122,12 @@
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.text();
       })
-      .then(function (html) {
-        swapPage(html, url, push);
-      })
-      .catch(function () {
-        window.location.href = url;
-      })
+      .then(function (html) { swapPage(html, url, push); })
+      .catch(function () { window.location.href = url; })
       .then(function () { navigating = false; });
   }
 
   function boot() {
-    ensureExtras();
     try { history.replaceState({ spa: 1 }, '', location.href); } catch (e) {}
 
     document.addEventListener('click', function (e) {
@@ -156,13 +141,12 @@
       try { u = new URL(href, location.href); } catch (err) { return; }
       if (u.origin !== location.origin) return;
       if (!/\.html$/i.test(u.pathname)) return;
+      // 外链或已指定新窗口的链接不拦截
       e.preventDefault();
       navigate(u.href, true);
     });
 
-    window.addEventListener('popstate', function () {
-      navigate(location.href, false);
-    });
+    window.addEventListener('popstate', function () { navigate(location.href, false); });
     window.__spaLastUrl = location.href;
     var _origPush = history.pushState.bind(history);
     history.pushState = function (state, title, url) {
